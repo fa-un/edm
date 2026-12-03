@@ -41,7 +41,7 @@ function randomPassword(length = 28) {
 }
 
 async function initializeMyMeetPassword(myMeetTab) {
-  const pageUrl = new URL(await myMeetTab.playwright.evaluate("() => location.href"));
+  const pageUrl = new URL(await myMeetTab.url());
   if (pageUrl.origin !== "https://app.mymeet.ai" || !/^\/sign-up(?:\/|$)/i.test(pageUrl.pathname)) {
     throw new Error("initial password setup is allowed only in the MyMeet sign-up flow");
   }
@@ -74,13 +74,13 @@ async function initializeMyMeetPassword(myMeetTab) {
     if (currentSubmitIndexes.length !== 1) {
       throw new Error("initial password form changed before submission");
     }
-    const currentUrl = new URL(await myMeetTab.playwright.evaluate("() => location.href"));
+    const currentUrl = new URL(await myMeetTab.url());
     if (currentUrl.origin !== "https://app.mymeet.ai" || !/^\/sign-up(?:\/|$)/i.test(currentUrl.pathname)) {
       throw new Error("MyMeet left the account-creation flow before password submission");
     }
     await myMeetTab.click(currentSubmitIndexes[0]);
     state = await myMeetTab.getAXState({ emit: false, disableDiffing: true });
-    const finalUrl = await myMeetTab.playwright.evaluate("() => location.href");
+    const finalUrl = await myMeetTab.url();
     return {
       submitted: true,
       accountSetupAdvanced: !/^\/sign-up(?:\/|$)/i.test(new URL(finalUrl).pathname),
@@ -124,9 +124,10 @@ function parseSelectedMyMeetCode(snapshot, expectedRecipient, now = new Date()) 
 }
 
 async function newestMyMeetCode(tab, expectedRecipient) {
-  const pageUrl = new URL(await tab.playwright.evaluate("() => location.href"));
-  if (pageUrl.origin !== "https://mail.iqdoctor.pro" || !pageUrl.pathname.includes("/SOGo/")) {
-    throw new Error("SOGo tab must be open at mail.iqdoctor.pro/SOGo");
+  const pageUrl = new URL(await tab.url());
+  const allowedSogoHosts = new Set(["mail.iqdoctor.pro", "192.248.188.129"]);
+  if (pageUrl.protocol !== "https:" || !allowedSogoHosts.has(pageUrl.hostname) || !pageUrl.pathname.includes("/SOGo/")) {
+    throw new Error("SOGo tab must be open at the canonical host or approved IP fallback");
   }
 
   const initial = await tab.getAXState({ emit: false, disableDiffing: true });
@@ -167,7 +168,7 @@ async function confirmNewestMyMeetCode(mailTab, myMeetTab, expectedRecipient) {
     throw new Error("a valid expected alias is required");
   }
 
-  const myMeetUrl = new URL(await myMeetTab.playwright.evaluate("() => location.href"));
+  const myMeetUrl = new URL(await myMeetTab.url());
   if (myMeetUrl.origin !== "https://app.mymeet.ai" || !/\/(sign-up|sign-in)\/?$/i.test(myMeetUrl.pathname)) {
     throw new Error("MyMeet must be on its sign-up or sign-in verification screen");
   }
@@ -186,7 +187,7 @@ async function confirmNewestMyMeetCode(mailTab, myMeetTab, expectedRecipient) {
 
   await myMeetTab.setValue(fieldIndexes[0], parsed.code);
   state = await myMeetTab.getAXState({ emit: false, disableDiffing: true });
-  const currentUrl = new URL(await myMeetTab.playwright.evaluate("() => location.href"));
+  const currentUrl = new URL(await myMeetTab.url());
   if (currentUrl.origin !== "https://app.mymeet.ai") {
     throw new Error("MyMeet navigated away before verification could be confirmed");
   }
@@ -201,7 +202,7 @@ async function confirmNewestMyMeetCode(mailTab, myMeetTab, expectedRecipient) {
     state = await myMeetTab.getAXState({ emit: false, disableDiffing: true });
   }
 
-  const finalUrl = await myMeetTab.playwright.evaluate("() => location.href");
+  const finalUrl = await myMeetTab.url();
   return {
     recipient: parsed.recipient,
     sentAt: parsed.sentAt,
