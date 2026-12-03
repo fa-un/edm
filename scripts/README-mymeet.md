@@ -57,6 +57,11 @@ file; rerun the command to obtain a fresh token.
 Create temporary email aliases in mailcow at <https://mail.iqdoctor.pro>
 (usually admin@iqdoctor.pro → **Temporary email aliases**). Read verification
 messages separately in SOGo at <https://mail.iqdoctor.pro/SOGo> (Inbox/Junk).
+If the hostname is unavailable, the SOGo-only fallback is
+<https://192.248.188.129/SOGo/>; do not use the IP address for mailcow. If the
+browser shows a TLS certificate warning, do not bypass it automatically. Hand
+control to the user for manual certificate review and continue only after the
+user confirms they proceeded.
 They are different services with separate login forms, sessions, and menus;
 being signed into one does not mean the other is signed in. Check both URL and
 page title before acting. Create aliases only in mailcow and retrieve mail only
