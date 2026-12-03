@@ -433,11 +433,11 @@
           },
           {
             "path": "topic4_warehouse_practicum.html",
-            "heading": "Часть А. Учётный остаток и пересчёт"
+            "heading": "2. Выбрать склад и товар для пересчёта"
           },
           {
             "path": "topic4_warehouse_practicum.html",
-            "heading": "Часть Б. Обеспечение заказа клиента и фактическая отгрузка"
+            "heading": "3. Внести результат и завершить пересчёт товаров"
           }
         ],
         "gap": "These pages are prepared student materials; the index says a separate warehouse session has not been conducted. Coverage is not a statement about classroom delivery."
@@ -695,14 +695,9 @@
             "path": "topic4_logistics_lecture.html",
             "heading": "Поддержание запаса и обеспечение конкретного заказа",
             "note": "Covers Min–max, demand/stock examples, and order fulfillment distinctions."
-          },
-          {
-            "path": "topic4_warehouse_practicum.html",
-            "heading": "Отдельная независимая проверка пополнения",
-            "note": "A bounded example; not a full inventory-planning implementation review."
           }
         ],
-        "gap": "The local materials address selected stocking and fulfillment methods, not every planning feature."
+        "gap": "The local material covers selected inventory-planning concepts in the lecture, not a practical implementation review of inventory planning."
       }
     },
     {

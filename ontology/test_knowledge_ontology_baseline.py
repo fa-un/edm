@@ -865,14 +865,13 @@ class OntologyBaselineTests(unittest.TestCase):
         html = (ROOT / "ontology" / "index.html").read_text(encoding="utf-8")
         warehouse_branch = html.split('<h3>Склад, запасы и обеспечение</h3>', 1)[1].split('</article>', 1)[0]
         self.assertIn('href="../topic4_logistics_practicum.html">Практикум: обеспечение производства материалами', warehouse_branch)
-        self.assertIn('href="../topic4_warehouse_practicum.html">Практикум: запасы и отгрузка', warehouse_branch)
+        self.assertIn('href="../topic4_warehouse_practicum.html">Практикум: ведомость и пересчёт товаров', warehouse_branch)
         self.assertIn("Лекция + два практикума", warehouse_branch)
-        self.assertIn("чтение подготовленного рабочего места, без проведения складской операции", warehouse_branch)
-        self.assertIn("Отдельный складской кейс разбирает условные выписки", warehouse_branch)
-        self.assertIn("студент не создаёт и не проводит складские документы", warehouse_branch)
+        self.assertIn("студент продолжает подготовленный документ в учебной базе", warehouse_branch)
+        self.assertIn("вносит результат пересчёта и завершает документ", warehouse_branch)
         source = (ROOT / "topic4_warehouse_practicum.html").read_text(encoding="utf-8")
-        self.assertIn("не означает физическое подчинение и не является инструкцией создавать эти документы в базе", source)
-        self.assertIn("Студент не создаёт и не проводит инвентаризационные документы в общей базе", source)
+        self.assertIn("Документ уже находится в статусе «Внесение результатов»", source)
+        self.assertIn("Статус «Выполнено» завершает документ пересчёта", source)
 
     def test_crm_crosswalk_records_direct_lecture_definition_without_claiming_workflow(self):
         crosswalk = json.loads((ROOT / "ontology" / "erp_product_crosswalk.json").read_text(encoding="utf-8"))
