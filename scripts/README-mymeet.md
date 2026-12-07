@@ -78,27 +78,24 @@ retrieve mail only in SOGo. After checking MyMeet messages, move all MyMeet mail
 from Inbox to the `Inbox/mymeet` subfolder. Leave other mail untouched and
 verify both folders.
 
-After email verification, the helper can initialize the password only on
-MyMeet's first-time sign-up form. `initializeMyMeetPassword(myMeetTab)` requires
-exactly two accessible password fields and one account-creation/initialization
-button. It generates a random 28-character password in memory, fills both
-fields, and submits that initial setup form. It returns no password and does
-not save or print it. Use this only for the new temporary account; do not plan
-another login after transcription. It does not handle a password change or
-reset.
+After email verification, set a password only on MyMeet's first-time setup
+form. The user enters the displayed value in both fields and submits the form;
+the helper does not fill or submit browser forms. Do not plan another login
+after transcription. This process does not handle a password change or reset.
 
-If the helper cannot recognize the form, generate a temporary password for
-manual entry with:
+Generate a one-time password for manual entry with:
 
 ```sh
 python3 scripts/password_handoff.py
 ```
 
-The small local window shows a random 24-character value, supports regeneration,
-and closes after five minutes. It does not print or save the password, place it
-on the clipboard, or fill/submit the browser form. The user enters and confirms
-the password and submits the form. Close the window when done. Do not put the
-value in shell arguments, files, or logs.
+The helper shows a random 24-character value, supports regeneration, and closes
+after five minutes. On macOS it switches to Homebrew Python 3.15 and uses Tk;
+other platforms use the local Tk window. If that interpreter is not installed
+or Tk cannot initialize, macOS uses a native dialog. It does not print or save the
+password, place it on the clipboard, or fill/submit the browser form. The user
+enters and confirms the password and submits the form. Close the window when
+done. Do not put the value in shell arguments, files, or logs.
 
 Email-code entry is in `scripts/sogo_otp_handoff.js`. Paste the helper into the
 Codex `cua_repl` context and call the example at its end with the exact alias
@@ -107,6 +104,4 @@ the tabs are SOGo and MyMeet, finds the freshest code for that alias from the vi
 sender and a message no older than ten minutes, fills the MyMeet verification
 field, and clicks **Confirm**. It never prints or returns the code. Its result
 contains only the recipient, email time, final URL, and whether verification
-advanced. After verification, call `initializeMyMeetPassword(myMeetTab)` to set
-the random password during first-time account creation. Do not use that helper
-for password changes/resets, and do not store verification codes or passwords.
+advanced. Do not print or store verification codes or passwords.

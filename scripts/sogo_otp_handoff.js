@@ -1,100 +1,11 @@
 // Paste this helper into the Codex cua_repl JavaScript context. It reads a
 // fresh MyMeet authorization email from SOGo, fills the code into the matching
-// MyMeet verification screen, and presses Confirm. It never prints or returns
-// the code. The separate initializer below sets a random password only during
-// first-time account creation; it does not handle password changes or resets.
-
-function randomPassword(length = 28) {
-  if (!globalThis.crypto?.getRandomValues) {
-    throw new Error("secure random generator is unavailable in this runtime");
-  }
-  if (!Number.isInteger(length) || length < 20 || length > 128) {
-    throw new Error("initial password length must be between 20 and 128");
-  }
-
-  const groups = [
-    "abcdefghijkmnopqrstuvwxyz",
-    "ABCDEFGHJKLMNPQRSTUVWXYZ",
-    "23456789",
-    "!@#$%^&*()-_=+",
-  ];
-  const alphabet = groups.join("");
-  const randomBelow = (bound) => {
-    const limit = Math.floor(256 / bound) * bound;
-    let value;
-    do {
-      const byte = new Uint8Array(1);
-      globalThis.crypto.getRandomValues(byte);
-      value = byte[0];
-    } while (value >= limit);
-    return value % bound;
-  };
-  const pick = (chars) => chars[randomBelow(chars.length)];
-
-  const chars = groups.map(pick);
-  while (chars.length < length) chars.push(pick(alphabet));
-  for (let index = chars.length - 1; index > 0; index -= 1) {
-    const swapIndex = randomBelow(index + 1);
-    [chars[index], chars[swapIndex]] = [chars[swapIndex], chars[index]];
-  }
-  return chars.join("");
-}
-
-async function initializeMyMeetPassword(myMeetTab) {
-  const pageUrl = new URL(await myMeetTab.url());
-  if (pageUrl.origin !== "https://app.mymeet.ai" || !/^\/sign-up(?:\/|$)/i.test(pageUrl.pathname)) {
-    throw new Error("initial password setup is allowed only in the MyMeet sign-up flow");
-  }
-
-  let state = await myMeetTab.getAXState({ emit: false, disableDiffing: true });
-  if (/We sent verification code on your email/i.test(state)) {
-    throw new Error("confirm the email code before initializing the account password");
-  }
-  const passwordFieldIndexes = state.split(/\r?\n/)
-    .filter((line) => /\b(?:secure )?text field\b|\bpassword field\b/i.test(line) && /password/i.test(line) && /settable/i.test(line))
-    .map((line) => Number(line.match(/^\s*(\d+)/)?.[1]))
-    .filter(Number.isFinite);
-  if (passwordFieldIndexes.length !== 2) {
-    throw new Error("expected exactly two accessible password fields on the initial setup form");
-  }
-
-  const submitIndexes = [...state.matchAll(/^\s*(\d+) button (?:Create account|Create my account|Set password|Continue)$/gim)]
-    .map((match) => Number(match[1]));
-  if (submitIndexes.length !== 1) {
-    throw new Error("expected exactly one account-creation or initial-password submit button");
-  }
-
-  let password = randomPassword();
-  try {
-    await myMeetTab.setValue(passwordFieldIndexes[0], password);
-    await myMeetTab.setValue(passwordFieldIndexes[1], password);
-    state = await myMeetTab.getAXState({ emit: false, disableDiffing: true });
-    const currentSubmitIndexes = [...state.matchAll(/^\s*(\d+) button (?:Create account|Create my account|Set password|Continue)$/gim)]
-      .map((match) => Number(match[1]));
-    if (currentSubmitIndexes.length !== 1) {
-      throw new Error("initial password form changed before submission");
-    }
-    const currentUrl = new URL(await myMeetTab.url());
-    if (currentUrl.origin !== "https://app.mymeet.ai" || !/^\/sign-up(?:\/|$)/i.test(currentUrl.pathname)) {
-      throw new Error("MyMeet left the account-creation flow before password submission");
-    }
-    await myMeetTab.click(currentSubmitIndexes[0]);
-    state = await myMeetTab.getAXState({ emit: false, disableDiffing: true });
-    const finalUrl = await myMeetTab.url();
-    return {
-      submitted: true,
-      accountSetupAdvanced: !/^\/sign-up(?:\/|$)/i.test(new URL(finalUrl).pathname),
-      finalUrl,
-      passwordPersistedLocally: false,
-    };
-  } finally {
-    password = "";
-  }
-}
+// MyMeet verification screen, and presses Confirm. Password setup is manual;
+// generate the one-time value with scripts/password_handoff.py.
 
 function parseSelectedMyMeetCode(snapshot, expectedRecipient, now = new Date()) {
   const emailPattern = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
-  const toIndex = snapshot.lastIndexOf("text To");
+  const toIndex = Math.max(snapshot.lastIndexOf("text To"), snapshot.lastIndexOf("generic: To"));
   if (toIndex < 0) throw new Error("selected message has no recipient header");
 
   const header = snapshot.slice(Math.max(0, toIndex - 1200), toIndex);
@@ -104,13 +15,13 @@ function parseSelectedMyMeetCode(snapshot, expectedRecipient, now = new Date()) 
 
   // SOGo renders recipient chips immediately below the To label. Restrict
   // matching to those first rows so footer links cannot look like recipients.
-  const recipientBlock = message.split(/\r?\n/).slice(0, 4).join("\n");
+  const recipientBlock = message.split(/\r?\n/).slice(0, 8).join("\n");
   const recipients = [...new Set(recipientBlock.match(emailPattern) ?? [])];
   if (recipients.length !== 1 || recipients[0].toLowerCase() !== expectedRecipient.toLowerCase()) {
     throw new Error("selected message recipient does not match the requested alias");
   }
 
-  const sentMatch = header.match(/text\s+([A-Z][a-z]+,\s+[A-Z][a-z]+\s+\d{1,2},\s+\d{4}\s+\d{1,2}:\d{2}\s+[+-]\d{2}(?::?\d{2})?)/);
+  const sentMatch = header.match(/(?:text|time:)\s+([A-Z][a-z]+,\s+[A-Z][a-z]+\s+\d{1,2},\s+\d{4}\s+\d{1,2}:\d{2}\s+[+-]\d{2}(?::?\d{2})?)/);
   if (!sentMatch) throw new Error("selected message timestamp could not be read");
   const timestampText = sentMatch[1].replace(/([+-]\d{2})$/, "$1:00");
   const sentAt = new Date(timestampText);
@@ -118,7 +29,7 @@ function parseSelectedMyMeetCode(snapshot, expectedRecipient, now = new Date()) 
   const ageMs = now.getTime() - sentAt.getTime();
   if (ageMs < -2 * 60_000 || ageMs > 10 * 60_000) throw new Error("authorization email is outside the 10-minute freshness window");
 
-  const codeMatch = message.match(/button\s+mymeet\.ai\s+Your authorisation code\s+(\d{6})\b/i);
+  const codeMatch = message.match(/(?:button\s+)?["']?mymeet\.ai Your authorisation code\s+(\d{6})\b/i);
   if (!codeMatch) throw new Error("six-digit code not found in selected message body");
   return { code: codeMatch[1], recipient: recipients[0], sentAt: sentAt.toISOString() };
 }
@@ -130,37 +41,43 @@ async function newestMyMeetCode(tab, expectedRecipient) {
     throw new Error("SOGo tab must be open at the canonical host or approved IP fallback");
   }
 
-  const initial = await tab.getAXState({ emit: false, disableDiffing: true });
-  if (!initial.includes("messagesList")) {
+  const initial = await tab.playwright.domSnapshot();
+  if (!/list/i.test(initial) || !initial.includes("Your authorisation code")) {
     throw new Error("SOGo message list is not open");
   }
+  // Close any previously selected email so its recipient header cannot satisfy
+  // the wait below before the newly selected message has loaded.
+  const closeButtons = tab.playwright.getByRole("button", { name: "Close", exact: true });
+  if (await closeButtons.count()) await closeButtons.last().click();
+
   const candidates = tab.playwright.getByRole("button", {
     name: "Your authorisation code",
     exact: true,
   });
   const count = await candidates.count();
-  let newest;
   for (let index = 0; index < count; index += 1) {
     await candidates.nth(index).click();
     await tab.playwright.getByText("To", { exact: true }).last().waitFor({
       state: "visible",
       timeout: 5_000,
     });
-    const snapshot = await tab.getAXState({ emit: false, disableDiffing: true });
+    const snapshot = await tab.playwright.domSnapshot();
     try {
       const parsed = parseSelectedMyMeetCode(snapshot, expectedRecipient);
-      if (!newest || Date.parse(parsed.sentAt) > Date.parse(newest.sentAt)) {
-        newest = parsed;
-      }
+      // The inbox is sorted newest first. Stop as soon as a fresh message for
+      // the requested alias is found; continuing through older rows can leave
+      // SOGo's side pane on an unrelated message and invalidate the selection.
+      return parsed;
     } catch (error) {
       const reason = error instanceof Error ? error.message : "message_unreadable";
+      if (reason === "selected message is not from MyMeet") continue;
+      if (reason === "selected message is not an authorization-code email") continue;
       if (reason === "selected message recipient does not match the requested alias") continue;
       if (reason === "authorization email is outside the 10-minute freshness window") continue;
       throw error;
     }
   }
-  if (!newest) throw new Error("no fresh MyMeet authorization email for the requested alias");
-  return newest;
+  throw new Error("no fresh MyMeet authorization email for the requested alias");
 }
 
 async function confirmNewestMyMeetCode(mailTab, myMeetTab, expectedRecipient) {
@@ -224,6 +141,5 @@ async function confirmNewestMyMeetCode(mailTab, myMeetTab, expectedRecipient) {
 // const myMeetTab = await cua.getTab(myMeetInfo.id, { browser: "iab" });
 // const result = await confirmNewestMyMeetCode(mailTab, myMeetTab, "exact-alias-from-mailcow@iqdoctor.mywire.org");
 // nodeRepl.write(JSON.stringify(result));
-// After email verification, when MyMeet displays the first-time setup form:
-// const result = await initializeMyMeetPassword(myMeetTab);
-// nodeRepl.write(JSON.stringify(result));
+// Keep the helper callable after importing this file into the CUA REPL.
+globalThis.confirmNewestMyMeetCode = confirmNewestMyMeetCode;
