@@ -54,19 +54,29 @@ file; rerun the command to obtain a fresh token.
 
 ## Passwords and email codes
 
-Create temporary email aliases in mailcow at <https://mail.iqdoctor.pro>
-(usually admin@iqdoctor.pro → **Temporary email aliases**). Read verification
-messages separately in SOGo at <https://mail.iqdoctor.pro/SOGo> (Inbox/Junk).
-If the hostname is unavailable, the SOGo-only fallback is
+Create each temporary alias in Mailcow at
+<https://mail.iqdoctor.mywire.org/user>, signed in as `admin@iqdoctor.pro`:
+**Spam email aliases → Generate random alias → 1 year → @iqdoctor.mywire.org →
+Add**. The description is optional. This creates a temporary alias, not a
+mailbox; messages are delivered to `admin@iqdoctor.pro`. Use the exact address
+returned by Mailcow. Do not create the alias on `@iqdoctor.pro` and then change
+its domain; that address will not receive mail. If sign-in is needed, use the
+Codex Desktop Password Manager entry for this site and do not copy credentials
+into notes or chat.
+
+Read verification messages separately in SOGo at
+<https://mail.iqdoctor.mywire.org/SOGo> (Inbox/Junk), signed in as
+`admin@iqdoctor.pro`. If the hostname is unavailable, the SOGo-only fallback is
 <https://192.248.188.129/SOGo/>; do not use the IP address for mailcow. If the
 browser shows a TLS certificate warning, do not bypass it automatically. Hand
 control to the user for manual certificate review and continue only after the
 user confirms they proceeded.
-They are different services with separate login forms, sessions, and menus;
-being signed into one does not mean the other is signed in. Check both URL and
-page title before acting. Create aliases only in mailcow and retrieve mail only
-in SOGo. After checking MyMeet messages, move all MyMeet mail from Inbox to the
-`Inbox/mymeet` subfolder. Leave other mail untouched and verify both folders.
+Mailcow and SOGo are different services with separate login forms, sessions,
+and menus; being signed into one does not mean the other is signed in. Check
+both URL and page title before acting. Create aliases only in Mailcow and
+retrieve mail only in SOGo. After checking MyMeet messages, move all MyMeet mail
+from Inbox to the `Inbox/mymeet` subfolder. Leave other mail untouched and
+verify both folders.
 
 After email verification, the helper can initialize the password only on
 MyMeet's first-time sign-up form. `initializeMyMeetPassword(myMeetTab)` requires
@@ -92,8 +102,8 @@ value in shell arguments, files, or logs.
 
 Email-code entry is in `scripts/sogo_otp_handoff.js`. Paste the helper into the
 Codex `cua_repl` context and call the example at its end with the exact alias
-being registered. It checks that the tabs are SOGo and MyMeet, finds the
-freshest code for that alias from the visible SOGo messages, requires a MyMeet
+returned by Mailcow (it must end in `@iqdoctor.mywire.org`). It checks that
+the tabs are SOGo and MyMeet, finds the freshest code for that alias from the visible SOGo messages, requires a MyMeet
 sender and a message no older than ten minutes, fills the MyMeet verification
 field, and clicks **Confirm**. It never prints or returns the code. Its result
 contains only the recipient, email time, final URL, and whether verification

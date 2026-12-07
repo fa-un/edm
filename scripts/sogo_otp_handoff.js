@@ -125,7 +125,7 @@ function parseSelectedMyMeetCode(snapshot, expectedRecipient, now = new Date()) 
 
 async function newestMyMeetCode(tab, expectedRecipient) {
   const pageUrl = new URL(await tab.url());
-  const allowedSogoHosts = new Set(["mail.iqdoctor.pro", "192.248.188.129"]);
+  const allowedSogoHosts = new Set(["mail.iqdoctor.mywire.org", "192.248.188.129"]);
   if (pageUrl.protocol !== "https:" || !allowedSogoHosts.has(pageUrl.hostname) || !pageUrl.pathname.includes("/SOGo/")) {
     throw new Error("SOGo tab must be open at the canonical host or approved IP fallback");
   }
@@ -166,6 +166,9 @@ async function newestMyMeetCode(tab, expectedRecipient) {
 async function confirmNewestMyMeetCode(mailTab, myMeetTab, expectedRecipient) {
   if (!/^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(expectedRecipient)) {
     throw new Error("a valid expected alias is required");
+  }
+  if (!expectedRecipient.toLowerCase().endsWith("@iqdoctor.mywire.org")) {
+    throw new Error("the expected alias must use the current temporary-alias domain");
   }
 
   const myMeetUrl = new URL(await myMeetTab.url());
@@ -214,12 +217,12 @@ async function confirmNewestMyMeetCode(mailTab, myMeetTab, expectedRecipient) {
 
 // Example in the CUA context after defining the functions above:
 // const tabs = await cua.listTabs({ browser: "iab" });
-// const mailInfo = tabs.find((tab) => tab.url?.startsWith("https://mail.iqdoctor.pro/SOGo/"));
+// const mailInfo = tabs.find((tab) => tab.url?.startsWith("https://mail.iqdoctor.mywire.org/SOGo/"));
 // const myMeetInfo = tabs.find((tab) => tab.url?.startsWith("https://app.mymeet.ai/"));
 // if (!mailInfo || !myMeetInfo) throw new Error("SOGo or MyMeet tab not found");
 // const mailTab = await cua.getTab(mailInfo.id, { browser: "iab" });
 // const myMeetTab = await cua.getTab(myMeetInfo.id, { browser: "iab" });
-// const result = await confirmNewestMyMeetCode(mailTab, myMeetTab, "alias@iqdoctor.pro");
+// const result = await confirmNewestMyMeetCode(mailTab, myMeetTab, "exact-alias-from-mailcow@iqdoctor.mywire.org");
 // nodeRepl.write(JSON.stringify(result));
 // After email verification, when MyMeet displays the first-time setup form:
 // const result = await initializeMyMeetPassword(myMeetTab);
