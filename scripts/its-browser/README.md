@@ -53,5 +53,85 @@ npm --prefix scripts/its-browser run open:both
 Если сайт завершил сессию, повторите соответствующую команду `login:*`. После
 начала работы в окне нажмите Enter в терминале, чтобы закрыть браузер.
 
+## Где найти документацию 1С:ERP 2.6
+
+В ИТС к документации ведёт раздел:
+
+**Главная → Инструкции по учету в программах 1С → Документация для пользователей 1С → 1С:ERP Управление предприятием 2, редакция 2.6.**
+
+Прямая ссылка на ERP 2.6:
+<https://its.1c.ru/db/erp26doc>
+
+Внутри откройте нужную главу в дереве слева, затем выберите подраздел. Дерево
+сгруппировано по областям ERP: НСИ, планирование, продажи, закупки, склад,
+производство, финансы, активы и другие разделы. Поиск по сайту находится в
+верхней части страницы. Саму статью читайте в центральной области. Для
+сопутствующих пособий см. главу **23. Полезные методические материалы**.
+
+## Где найти определения
+
+В дереве ERP 2.6 выберите главу **22. Глоссарий** или откройте её напрямую:
+
+<https://its.1c.ru/db/erp26doc#bookmark:Glossary:Glossary>
+
+Глоссарий представлен таблицей с колонками **Термин** и **Определение**. На
+проверенной странице он содержал 655 терминов; количество может меняться.
+
+### Как прочитать одно определение через Playwright
+
+Таблица загружается во вложенный iframe **«Документ»** с id
+`w_metadata_doc_frame`. Поэтому `page.locator('table tr')` ищет таблицу не в том
+контексте; используйте `page.frameLocator(...)`. Ниже пример поиска одного
+термина по точному названию. Чтобы запускать его отдельно, сохраните пример как
+`scripts/its-browser/lookup-term.mjs` и из корня репозитория выполните:
+
+```sh
+node scripts/its-browser/lookup-term.mjs
+```
+
+Код:
+
+```js
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { chromium } from 'playwright';
+
+const authFile = path.join(
+  homedir(),
+  'Library',
+  'Application Support',
+  'edm-playwright',
+  'auth',
+  'its.json',
+);
+const url = 'https://its.1c.ru/db/erp26doc#bookmark:Glossary:Glossary';
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+
+try {
+  const context = await browser.newContext({ storageState: authFile });
+  const page = await context.newPage();
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+
+  const rows = page.frameLocator('#w_metadata_doc_frame').locator('table tr');
+  await rows.first().waitFor();
+
+  const term = 'Авансовый отчет';
+  const cells = await rows.evaluateAll((items, searchTerm) => {
+    const row = items.find((item) => item.cells[0]?.innerText.trim() === searchTerm);
+    return row ? [...row.cells].map((cell) => cell.innerText.trim()) : null;
+  }, term);
+
+  if (!cells) throw new Error(`Термин не найден: ${term}`);
+  console.log(`${cells[0]} — ${cells[1]}`);
+  await context.close();
+} finally {
+  await browser.close();
+}
+```
+
+Первая строка таблицы содержит заголовки; последующие строки — пары термина и
+определения. Для другого понятия замените значение `term`. Если форма страницы
+изменится, проверьте id iframe и структуру таблицы в инспекторе браузера.
+
 Файлы состояния содержат cookies и данные авторизации, поэтому хранятся вне
 репозитория с ограниченными правами доступа. Не копируйте их и не отправляйте.
