@@ -25,17 +25,12 @@ Playwright запускает установленный Chrome: загрузк�
 Выполните нужную команду и войдите в открывшемся окне браузера:
 
 ```sh
-npm --prefix scripts/edm-browser run login:its
-npm --prefix scripts/edm-browser run login:fresh
+npm run browser:login:its
+npm run browser:login:fresh
+npm run browser:login:both
 ```
 
-Для входа в оба сайта подряд:
-
-```sh
-npm --prefix scripts/edm-browser run login:both
-```
-
-`login:both` обрабатывает сайты по очереди: сначала введите учётные данные
+`browser:login:both` обрабатывает сайты по очереди: сначала введите учётные данные
 Портала 1С:ИТС, затем отдельные учётные данные 1С:Фреш.
 
 Когда нужная страница открылась после входа, нажмите Enter в терминале. Сессии
@@ -46,21 +41,17 @@ npm --prefix scripts/edm-browser run login:both
 
 ## Открытие сохранённых сессий
 
-Из корня репозитория открыть сохранённые сессии обоих сайтов можно короткой командой:
+Из корня репозитория сохранённые сессии открываются командами:
 
 ```sh
-npm run its:open:both
+npm run browser:open:its
+npm run browser:open:fresh
+npm run browser:open:both
 ```
 
-Она вызывает `open:both` из пакета `scripts/edm-browser`. Отдельные сессии и прямые команды:
+Эти корневые команды вызывают соответствующие скрипты пакета `scripts/edm-browser`.
 
-```sh
-npm --prefix scripts/edm-browser run open:its
-npm --prefix scripts/edm-browser run open:fresh
-npm --prefix scripts/edm-browser run open:both
-```
-
-Если сайт завершил сессию, повторите соответствующую команду `login:*`. После
+Если сайт завершил сессию, повторите соответствующую команду `browser:login:*`. После
 начала работы в окне нажмите Enter в терминале, чтобы закрыть браузер.
 
 ## Где найти документацию 1С:ERP 2.6

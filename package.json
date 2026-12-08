@@ -2,6 +2,11 @@
   "name": "edm",
   "private": true,
   "scripts": {
-    "its:open:both": "npm --prefix scripts/edm-browser run open:both"
+    "browser:login:its": "npm --prefix scripts/edm-browser run login:its",
+    "browser:open:its": "npm --prefix scripts/edm-browser run open:its",
+    "browser:login:fresh": "npm --prefix scripts/edm-browser run login:fresh",
+    "browser:open:fresh": "npm --prefix scripts/edm-browser run open:fresh",
+    "browser:login:both": "npm --prefix scripts/edm-browser run login:both",
+    "browser:open:both": "npm --prefix scripts/edm-browser run open:both"
   }
 }
