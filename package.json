@@ -1,0 +1,7 @@
+{
+  "name": "edm",
+  "private": true,
+  "scripts": {
+    "its:open:both": "npm --prefix scripts/its-browser run open:both"
+  }
+}

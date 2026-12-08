@@ -44,6 +44,14 @@ npm --prefix scripts/its-browser run login:both
 
 ## Открытие сохранённых сессий
 
+Из корня репозитория открыть сохранённые сессии обоих сайтов можно короткой командой:
+
+```sh
+npm run its:open:both
+```
+
+Она вызывает `open:both` из пакета `scripts/its-browser`. Отдельные сессии и прямые команды:
+
 ```sh
 npm --prefix scripts/its-browser run open:its
 npm --prefix scripts/its-browser run open:fresh
