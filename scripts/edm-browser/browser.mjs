@@ -27,7 +27,9 @@ if (!['login', 'open'].includes(command) || !['its', 'fresh', 'both'].includes(s
 }
 
 const targetNames = selectedTarget === 'both' ? ['its', 'fresh'] : [selectedTarget];
-const authDirectory = path.join(homedir(), 'Library', 'Application Support', 'edm-playwright', 'auth');
+const applicationSupportDirectory = path.join(homedir(), 'Library', 'Application Support');
+const authDirectory = path.join(applicationSupportDirectory, 'edm-browser', 'auth');
+const legacyAuthDirectory = path.join(applicationSupportDirectory, 'edm-playwright', 'auth');
 
 await mkdir(authDirectory, { recursive: true, mode: 0o700 });
 await chmod(authDirectory, 0o700);
@@ -35,12 +37,20 @@ await chmod(authDirectory, 0o700);
 const authFiles = Object.fromEntries(
   targetNames.map((name) => [name, path.join(authDirectory, `${name}.json`)]),
 );
+const openAuthFiles = {};
 
 if (command === 'open') {
-  for (const [name, file] of Object.entries(authFiles)) {
-    try {
-      await access(file);
-    } catch {
+  for (const name of targetNames) {
+    const candidates = [authFiles[name], path.join(legacyAuthDirectory, `${name}.json`)];
+    for (const file of candidates) {
+      try {
+        await access(file);
+        openAuthFiles[name] = file;
+        break;
+      } catch {}
+    }
+
+    if (!openAuthFiles[name]) {
       console.error(`Нет сохранённой сессии для ${targets[name].label}. Сначала выполните login:${name}.`);
       process.exit(1);
     }
@@ -55,7 +65,7 @@ try {
   for (const name of targetNames) {
     const context =
       command === 'open'
-        ? await browser.newContext({ storageState: authFiles[name] })
+        ? await browser.newContext({ storageState: openAuthFiles[name] })
         : await browser.newContext();
     contexts.push(context);
 

@@ -1,5 +1,5 @@
 {
-  "name": "edm-its-browser",
+  "name": "edm-browser",
   "private": true,
   "type": "module",
   "scripts": {
