@@ -1,0 +1,16 @@
+{
+  "name": "edm-its-browser",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "login:its": "node browser.mjs login its",
+    "open:its": "node browser.mjs open its",
+    "login:fresh": "node browser.mjs login fresh",
+    "open:fresh": "node browser.mjs open fresh",
+    "login:both": "node browser.mjs login both",
+    "open:both": "node browser.mjs open both"
+  },
+  "dependencies": {
+    "playwright": "^1.65.2"
+  }
+}
