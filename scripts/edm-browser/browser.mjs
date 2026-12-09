@@ -4,17 +4,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
 import { chromium } from 'playwright';
-
-const targets = {
-  its: {
-    label: '1С:ИТС — ERP 2.6',
-    url: 'https://its.1c.ru/db/erp26doc#bookmark:Glossary:Glossary',
-  },
-  fresh: {
-    label: '1С:Фреш — учебный портал',
-    url: 'https://edu.1cfresh.com/',
-  },
-};
+import { targets } from './targets.mjs';
 
 const [command, selectedTarget] = process.argv.slice(2);
 
@@ -86,7 +76,7 @@ try {
       }
     }
 
-    console.log(`Открыто: ${targets[name].label} (${page.url()})`);
+    console.log(`Открыто: ${targets[name].label}`);
 
     if (command === 'login') {
       await readline.question(
@@ -94,9 +84,9 @@ try {
       );
       await context.storageState({ path: authFiles[name], indexedDB: true });
       await chmod(authFiles[name], 0o600);
-      console.log(`Сессия сохранена локально: ${authFiles[name]}`);
+      console.log('Сессия сохранена локально вне репозитория.');
       await page.goto(targets[name].url, { waitUntil: 'domcontentloaded' });
-      console.log(`Возврат к материалу: ${page.url()}`);
+      console.log(`Возврат к материалу: ${targets[name].label}`);
     }
   }
 

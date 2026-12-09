@@ -7,6 +7,9 @@
     "browser:login:fresh": "npm --prefix scripts/edm-browser run login:fresh",
     "browser:open:fresh": "npm --prefix scripts/edm-browser run open:fresh",
     "browser:login:both": "npm --prefix scripts/edm-browser run login:both",
-    "browser:open:both": "npm --prefix scripts/edm-browser run open:both"
+    "browser:open:both": "npm --prefix scripts/edm-browser run open:both",
+    "browser:check:its": "npm --prefix scripts/edm-browser run check:its",
+    "browser:check:fresh": "npm --prefix scripts/edm-browser run check:fresh",
+    "browser:check:both": "npm --prefix scripts/edm-browser run check:both"
   }
 }
