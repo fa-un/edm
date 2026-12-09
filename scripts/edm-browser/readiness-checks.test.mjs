@@ -9,6 +9,8 @@ test('ITS readiness requires the exact HTTPS host, document path, and glossary p
   );
   assert.equal(inspectTargetIdentity('its', 'https://evil.example/db/erp26doc', '22. Глоссарий').reason, 'unexpected-host');
   assert.equal(inspectTargetIdentity('its', 'http://its.1c.ru/db/erp26doc', '22. Глоссарий').reason, 'unexpected-host');
+  assert.equal(inspectTargetIdentity('its', 'https://its.1c.ru:8443/db/erp26doc', '22. Глоссарий').reason, 'unexpected-port');
+  assert.equal(inspectTargetIdentity('its', 'https://its.1c.ru:443/db/erp26doc', '22. Глоссарий').ok, true);
   assert.equal(inspectTargetIdentity('its', 'https://its.1c.ru/db/other', '22. Глоссарий').reason, 'unexpected-path');
   assert.equal(inspectTargetIdentity('its', 'https://its.1c.ru/db/erp26doc', 'Домашняя страница').reason, 'unexpected-page-title');
 });
@@ -29,6 +31,8 @@ test('Fresh readiness requires its exact HTTPS host, /my app route, and expected
   );
   assert.equal(inspectTargetIdentity('fresh', 'https://edu.1cfresh.com/login', '1C Fresh').reason, 'login-required');
   assert.equal(inspectTargetIdentity('fresh', 'https://other.example/my', 'My Applications').reason, 'unexpected-host');
+  assert.equal(inspectTargetIdentity('fresh', 'https://edu.1cfresh.com:8443/my', 'My Applications').reason, 'unexpected-port');
+  assert.equal(inspectTargetIdentity('fresh', 'https://edu.1cfresh.com:443/my', 'My Applications').ok, true);
   assert.equal(inspectTargetIdentity('fresh', 'https://edu.1cfresh.com/my', 'Главная').reason, 'unexpected-page-title');
 });
 

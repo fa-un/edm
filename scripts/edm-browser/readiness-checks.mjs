@@ -14,6 +14,9 @@ export function inspectTargetIdentity(name, urlValue, title) {
   if (actual.protocol !== 'https:' || actual.hostname !== target.host) {
     return { ok: false, reason: 'unexpected-host' };
   }
+  if (actual.port !== '') {
+    return { ok: false, reason: 'unexpected-port' };
+  }
 
   if (name === 'fresh' && actual.pathname === '/login') {
     return { ok: false, reason: 'login-required' };
