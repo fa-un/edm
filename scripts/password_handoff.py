@@ -8,12 +8,10 @@ value to stdout, the clipboard, files, or logs.
 from __future__ import annotations
 
 import argparse
-import os
 import secrets
 import string
 import subprocess
 import sys
-from pathlib import Path
 
 if not sys.platform.startswith("darwin"):
     import tkinter as tk
@@ -110,24 +108,9 @@ def main() -> int:
     if not 16 <= args.length <= 128:
         parser.error("password length must be between 16 and 128")
     if sys.platform.startswith("darwin"):
-        python = Path("/usr/local/opt/python@3.15/bin/python3.15")
-        if python.is_file():
-            script = Path(__file__).resolve()
-            if Path(sys.executable).resolve() != python.resolve():
-                os.execv(str(python), [str(python), str(script), *sys.argv[1:]])
-            global tk, ttk
-            try:
-                import tkinter as tk
-                from tkinter import ttk
-            except ImportError:
-                display_macos_fallback(args.length, args.timeout)
-            else:
-                try:
-                    PasswordHandoff(args.length, args.timeout).run()
-                except tk.TclError:
-                    display_macos_fallback(args.length, args.timeout)
-        else:
-            display_macos_fallback(args.length, args.timeout)
+        # Avoid Tcl/Tk startup: some macOS Python builds abort before Python can
+        # catch TclError, so the native AppleScript dialog is the reliable path.
+        display_macos_fallback(args.length, args.timeout)
     else:
         PasswordHandoff(args.length, args.timeout).run()
     return 0
