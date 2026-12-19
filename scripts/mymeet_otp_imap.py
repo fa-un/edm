@@ -4,6 +4,7 @@
 import argparse
 import email
 import email.header
+import html
 import imaplib
 import re
 import subprocess
@@ -44,20 +45,31 @@ def decode_header(value):
         return value or ""
 
 
+def strip_html_markup(text):
+    text = re.sub(r"(?is)<(script|style).*?</\1>", " ", text)
+    text = re.sub(r"(?s)<[^>]+>", " ", text)
+    return html.unescape(text)
+
+
 def message_text(message):
     chunks = []
     parts = message.walk() if message.is_multipart() else [message]
     for part in parts:
-        if part.get_content_maintype() != "text":
+        maintype = part.get_content_maintype()
+        if maintype not in {"text", "html"}:
             continue
         payload = part.get_payload(decode=True)
         if payload is None:
             continue
         charset = part.get_content_charset() or "utf-8"
         try:
-            chunks.append(payload.decode(charset, errors="replace"))
+            text = payload.decode(charset, errors="replace")
         except LookupError:
-            chunks.append(payload.decode("utf-8", errors="replace"))
+            text = payload.decode("utf-8", errors="replace")
+        # Some senders send an HTML document with a text/plain MIME type.
+        if maintype == "html" or re.search(r"(?is)<(?:!doctype|html|div|span|p|table)\b", text):
+            text = strip_html_markup(text)
+        chunks.append(text)
     return "\n".join(chunks)
 
 
@@ -90,12 +102,20 @@ def folder_names(connection):
 
 def extract_code(body):
     normalized = re.sub(r"\s+", " ", body)
-    match = re.search(
-        r"(?:mymeet\.ai\s+)?Your authorisation code\s*[:#-]?\s*(\d{6})\b",
-        normalized,
-        re.IGNORECASE,
-    )
-    return match.group(1) if match else None
+    patterns = [
+        r"(?:mymeet\.ai\s+)?(?:your\s+)?(?:authorisation|authorization)\s+code\s*[:#-]?\s*(\d{6})\b",
+        r"(?:your\s+)?code\s*[:#-]?\s*(\d{6})\b",
+    ]
+    for pattern in patterns:
+        match = re.search(pattern, normalized, re.IGNORECASE)
+        if match:
+            return match.group(1)
+    # HTML emails often put the code in a bare 6-digit block. Accept that only
+    # when it is unambiguous; otherwise refuse rather than guess.
+    fallback = re.findall(r"\b(\d{6})\b", normalized)
+    if len(fallback) == 1:
+        return fallback[0]
+    return None
 
 
 def newest_code(recipient):

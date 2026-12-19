@@ -245,8 +245,14 @@ function readOtp(recipientAddress) {
 
 try {
   const page = context.pages()[0] || (await context.newPage());
-  await page.goto('https://app.mymeet.ai/en/sign-up', { waitUntil: 'domcontentloaded', timeout: 45_000 });
-  let state = await pageState(page);
+  let state = 'waiting';
+  if (page.url().startsWith('https://app.mymeet.ai/')) {
+    state = await pageState(page);
+  }
+  if (!['email_otp', 'initial_password', 'account_ready'].includes(state)) {
+    await page.goto('https://app.mymeet.ai/en/sign-up', { waitUntil: 'domcontentloaded', timeout: 45_000 });
+    state = await pageState(page);
+  }
   const resumedAccount = state === 'account_ready';
   if (resumedAccount) console.log(`STATUS=account_ready ALIAS=${recipient} RESUMED=existing_profile`);
   if (!resumedAccount && state !== 'email_otp' && state !== 'initial_password') {
