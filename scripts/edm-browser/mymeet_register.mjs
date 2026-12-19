@@ -85,13 +85,12 @@ const context = await chromium.launchPersistentContext(profileDir, {
   channel: 'chrome',
   headless: false,
   locale: 'en-US',
-  args: ['--disable-save-password-bubble', '--start-maximized'],
-  // Use a large desktop layout viewport instead of 1180x900: a modal
-  // reCAPTCHA can be clipped when the layout viewport is smaller than the
-  // window. Playwright does not allow deviceScaleFactor with a null viewport,
-  // so keep a fixed 1600x1000 desktop viewport and force scale 1.
-  viewport: { width: 1600, height: 1000 },
-  deviceScaleFactor: 1,
+  args: ['--disable-save-password-bubble', '--start-maximized', '--force-device-scale-factor=1'],
+  // Use the real maximized window: Playwright rejects deviceScaleFactor when
+  // viewport is null, so the scale is forced with a Chrome flag instead. This
+  // avoids a fixed viewport larger/smaller than the actual window clipping
+  // the modal reCAPTCHA.
+  viewport: null,
 });
 
 const safeError = (code) => {
@@ -123,6 +122,24 @@ async function revealCaptcha(page) {
   if (await frame.count().catch(() => 0)) {
     await frame.first().scrollIntoViewIfNeeded().catch(() => {});
   }
+}
+
+async function captchaGeometry(page) {
+  return page.evaluate(() => {
+    const frame = document.querySelector('iframe[src*="/bframe"], iframe[title*="challenge"]');
+    const rect = frame?.getBoundingClientRect();
+    return {
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      devicePixelRatio: window.devicePixelRatio,
+      visualScale: window.visualViewport?.scale ?? 1,
+      frame: rect ? {
+        x: Math.round(rect.x), y: Math.round(rect.y),
+        width: Math.round(rect.width), height: Math.round(rect.height),
+        right: Math.round(rect.right), bottom: Math.round(rect.bottom),
+      } : null,
+    };
+  }).catch(() => null);
 }
 
 async function pageState(page) {
@@ -160,6 +177,10 @@ async function waitForState(page, allowed, timeoutMs = 15 * 60_000) {
       // challenge or the page advances to the next step.
       console.log('STATUS=captcha_wait_user_visible_challenge_in_open_window');
       await revealCaptcha(page);
+      const geometry = await captchaGeometry(page);
+      if (geometry) {
+        console.log(`STATUS=captcha_geometry VIEWPORT=${geometry.innerWidth}x${geometry.innerHeight} DPR=${geometry.devicePixelRatio} SCALE=${geometry.visualScale} FRAME=${JSON.stringify(geometry.frame)}`);
+      }
       const captchaDeadline = Date.now() + 10 * 60_000;
       while (Date.now() < captchaDeadline) {
         await page.waitForTimeout(2000);
