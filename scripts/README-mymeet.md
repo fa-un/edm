@@ -1,8 +1,18 @@
-# MyMeet bridge
+# MyMeet automation
 
-`mymeet_bridge.py` receives one raw transcript from the Codex in-app browser
-and writes a new UTF-8 Markdown file locally. It does not download recordings,
-call MyMeet, change an account, or save a password.
+The target workflow is a deterministic CLI with no runtime LLM: local audio
+preflight, Mailcow API alias, MyMeet signup and OTP, upload/processing, then raw
+transcript retrieval and local indexing. Internal Python and Node modules are
+allowed behind one entrypoint. The live implementation is still incremental:
+the registration runner below is usable; upload, processing, transcript-copy
+and index-update stages are not yet wired into one command. Do not treat
+account registration alone as a completed transcription.
+
+`mymeet_bridge.py` currently receives one raw transcript from a browser-side
+caller and writes a new UTF-8 Markdown file locally. It does not download
+recordings, call MyMeet, change an account, or save a password. The intended
+CLI integration reads clipboard text inside the same Playwright tab context
+and posts it directly to the bridge; no system clipboard access is needed.
 
 ## Save a transcript
 
@@ -20,10 +30,10 @@ call MyMeet, change an account, or save a password.
    The process prints a short-lived localhost URL and waits up to 120 seconds.
    Do not share that URL; it contains a one-use token. The receiver accepts at
    most 25 MiB and binds only to `127.0.0.1`.
-3. In the Codex `cua_repl` JavaScript context, locate the MyMeet tab and send its
-   tab clipboard directly to that URL. Replace the URL below with the one
-   printed by the receiver. Do not print or paste the transcript itself into a
-   shell command.
+3. Until the Playwright transcript stage is implemented, the legacy manual
+   fallback can send the MyMeet tab clipboard from the Codex `cua_repl`
+   JavaScript context. Replace the URL below with the one printed by the
+   receiver. Do not print or paste transcript text into a shell command.
 
    ```js
    const tabs = await cua.listTabs({ browser: "iab" });
@@ -113,8 +123,10 @@ source ~/.config/zsh/api-keys.zsh
 npm run mymeet:register -- --new-alias
 ```
 
-This creates one Mailcow alias through the API, opens a dedicated headed Chrome
-profile, and fills the signup email. Each alias gets a separate profile under
+This creates one Mailcow alias through the API, opens and activates a separate
+Google Chrome application window, attaches Playwright over localhost CDP, and
+fills the signup email. The remote debugging endpoint stays bound to loopback.
+Each alias gets a separate profile under
 `~/Library/Application Support/edm-browser/mymeet/<account-id>` with directory
 mode `700`; it holds session cookies, not the password. If the alias was already created,
 resume with the exact address printed by Mailcow instead of creating another:
@@ -131,19 +143,25 @@ into view, so a modal challenge is not clipped by a fixed or mismatched
 viewport. After the user accepts the displayed terms and continues (and
 completes any challenge), the runner detects the OTP screen and resumes
 automatically.
+The runner keeps the same Chrome window/profile open when it reports an error
+or times out, so the state remains inspectable and can be resumed with
+`--email`.
 It reads IMAP from `mail.iqdoctor.mywire.org` using the existing Keychain entry
 for `admin@iqdoctor.pro`, searches Inbox/Junk, and accepts only a message from
 `hello@mymeet.ai` with the exact alias recipient, the expected subject, and a
 six-digit code no older than ten minutes. The code is held in process memory,
 submitted to MyMeet, and never written to logs or files.
 
-The initial password is also a human gate: the runner stops on the two-password
-form and waits for the user to enter a new password in both fields and submit.
-It never generates, fills, or submits a password. After the account is ready,
-do not plan another login; this flow does not handle password changes or resets. The active Chrome profile is temporary
-authentication state; keep it private and remove it after the transcript is
-validated. Do not retry `--new-alias` after an uncertain registration outcome:
-inspect the exact alias/account state first.
+After OTP, the runner generates a random initial password in memory, fills both
+password fields, and submits. It does not print or save the password; the
+workflow never logs in again, so password reset is out of scope. CAPTCHA and
+the Terms/data-processing action remain visible user gates. The runner then
+completes the observed onboarding answers (`I don't remember`, `Education &
+studies`, `Transcript`, `For myself`), skips the business offer, and selects
+only the `$0 Free` plan. Unknown onboarding routes or choices stop safely. The
+active Chrome profile is temporary authentication state; keep it private and
+remove it after the transcript is validated. Do not retry `--new-alias` after
+an uncertain registration outcome: inspect the exact alias/account state first.
 
 After the transcript and index entry are verified, remove that account's local
 session profile with:
@@ -155,3 +173,9 @@ npm run mymeet:register -- --forget-session --email exact-alias@iqdoctor.mywire.
 The older `scripts/sogo_otp_handoff.js` remains a CUA fallback for an already
 open SOGo tab; the Playwright runner uses IMAP directly and does not need the
 SOGo web UI for OTP retrieval.
+
+Run the deterministic state and error-classification checks with:
+
+```sh
+npm --prefix scripts/edm-browser run test:mymeet
+```

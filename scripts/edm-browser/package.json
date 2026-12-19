@@ -9,7 +9,8 @@
     "open:fresh": "node browser.mjs open fresh",
     "login:both": "node browser.mjs login both",
     "open:both": "node browser.mjs open both",
-    "mymeet:register": "node mymeet_register.mjs"
+    "mymeet:register": "node mymeet_register.mjs",
+    "test:mymeet": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "playwright": "^1.65.2"
