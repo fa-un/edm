@@ -100,18 +100,29 @@ const safeError = (code) => {
 };
 
 async function captchaState(page) {
-  // The invisible reCAPTCHA anchor is present before submission and must not
-  // be treated as a stop condition. Only a visible challenge pauses the flow.
+  // Only a rendered, viewport-sized challenge widget counts. A preloaded or
+  // expired reCAPTCHA bframe (often a thin strip) must not block the sign-up
+  // form or make the runner wait for a challenge the user cannot see.
   const info = await page.evaluate(() => {
-    const frames = [...document.querySelectorAll('iframe')].map((f) => ({ title: f.title || '', src: f.src || '' }));
-    const recaptcha = frames.filter((f) => /recaptcha/i.test(f.title));
-    // Invisible anchor (size=invisible) is not a stop condition. A visible
-    // checkbox challenge uses size=compact/embedded, and an image grid renders
-    // a challenge frame (bframe) with challenge text.
-    const visibleChallenge = recaptcha.some((f) => /size=(compact|embedded)/i.test(f.src))
-      || recaptcha.some((f) => /challenge|bframe/i.test(`${f.title} ${f.src}`))
-      || /verify you are human|robot check|i'm not a robot/i.test(document.body.innerText);
-    return { visibleChallenge };
+    const frames = [...document.querySelectorAll('iframe')].map((f) => {
+      const r = f.getBoundingClientRect();
+      return {
+        title: f.title || '',
+        src: f.src || '',
+        width: r.width,
+        height: r.height,
+        right: r.right,
+        bottom: r.bottom,
+      };
+    });
+    const recaptcha = frames.filter((f) => /recaptcha|challenge|bframe/i.test(`${f.title} ${f.src}`));
+    const robust = recaptcha.some((f) => f.width >= 200 && f.height >= 200
+      && f.right <= window.innerWidth + 1 && f.bottom <= window.innerHeight + 1);
+    return {
+      visibleChallenge: robust
+        || recaptcha.some((f) => /size=(compact|embedded)/i.test(f.src))
+        || /verify you are human|robot check|i'm not a robot/i.test(document.body.innerText),
+    };
   }).catch(() => ({ visibleChallenge: false }));
   return info.visibleChallenge ? 'captcha_challenge' : 'none';
 }
@@ -127,18 +138,30 @@ async function revealCaptcha(page) {
 
 async function captchaGeometry(page) {
   return page.evaluate(() => {
-    const frame = document.querySelector('iframe[src*="/bframe"], iframe[title*="challenge"]');
-    const rect = frame?.getBoundingClientRect();
+    const frames = [...document.querySelectorAll('iframe')]
+      .map((f) => {
+        const r = f.getBoundingClientRect();
+        return {
+          title: f.title || '',
+          src: (f.src || '').slice(0, 160),
+          width: Math.round(r.width),
+          height: Math.round(r.height),
+          x: Math.round(r.x),
+          y: Math.round(r.y),
+          right: Math.round(r.right),
+          bottom: Math.round(r.bottom),
+        };
+      })
+      .filter((f) => /recaptcha|challenge|bframe/i.test(`${f.title} ${f.src}`));
+    const robust = frames.find((f) => f.width >= 200 && f.height >= 200
+      && f.right <= window.innerWidth + 1 && f.bottom <= window.innerHeight + 1) || null;
     return {
       innerWidth: window.innerWidth,
       innerHeight: window.innerHeight,
       devicePixelRatio: window.devicePixelRatio,
       visualScale: window.visualViewport?.scale ?? 1,
-      frame: rect ? {
-        x: Math.round(rect.x), y: Math.round(rect.y),
-        width: Math.round(rect.width), height: Math.round(rect.height),
-        right: Math.round(rect.right), bottom: Math.round(rect.bottom),
-      } : null,
+      robustFrame: robust,
+      frames: frames.slice(0, 8),
     };
   }).catch(() => null);
 }
@@ -152,8 +175,7 @@ async function pageState(page) {
   if (/passwords? do not match|password (is )?incorrect|password is too weak/i.test(body)) return 'password_rejected';
   const passwordCount = await page.locator('input[type="password"]:visible').count().catch(() => 0);
   if (passwordCount === 2) return 'initial_password';
-  if (await page.locator('iframe[title*="challenge"]:visible').count().catch(() => 0)) return 'captcha_challenge';
-  if ((await captchaState(page)) === 'captcha_challenge') return 'captcha_challenge';
+  if (await captchaState(page) === 'captcha_challenge') return 'captcha_challenge';
   if (/verify you are human|robot check/i.test(body)) return 'captcha_prompt';
   if (!/\/(?:sign-up|sign-in)\/?$/i.test(url.pathname) && /dashboard|my meetings|upload recording|start a meeting/i.test(body)) {
     return 'account_ready';
@@ -180,7 +202,7 @@ async function waitForState(page, allowed, timeoutMs = 15 * 60_000) {
       await revealCaptcha(page);
       const geometry = await captchaGeometry(page);
       if (geometry) {
-        console.log(`STATUS=captcha_geometry VIEWPORT=${geometry.innerWidth}x${geometry.innerHeight} DPR=${geometry.devicePixelRatio} SCALE=${geometry.visualScale} FRAME=${JSON.stringify(geometry.frame)}`);
+        console.log(`STATUS=captcha_geometry VIEWPORT=${geometry.innerWidth}x${geometry.innerHeight} DPR=${geometry.devicePixelRatio} SCALE=${geometry.visualScale} ROBUST=${JSON.stringify(geometry.robustFrame)} FRAMES=${JSON.stringify(geometry.frames)}`);
       }
       const captchaDeadline = Date.now() + 10 * 60_000;
       while (Date.now() < captchaDeadline) {
