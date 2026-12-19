@@ -315,8 +315,12 @@ try {
     const confirm = page.getByRole('button', { name: 'Confirm', exact: true });
     if (await confirm.count() !== 1 || !(await confirm.isEnabled())) throw new Error('otp_confirm_button_not_unique');
     await confirm.click();
-    current = await waitForState(page, ['initial_password', 'account_ready']);
-    if (current !== 'initial_password' && current !== 'account_ready') throw new Error(`post_otp_${current}`);
+    current = await waitForState(page, ['initial_password', 'account_ready'], 90_000);
+    if (current !== 'initial_password' && current !== 'account_ready') {
+      const after = await pageState(page);
+      if (current === 'timeout' && after === 'waiting') throw new Error('otp_not_accepted');
+      throw new Error(`post_otp_${current}`);
+    }
   }
 
   if (current === 'initial_password') {
