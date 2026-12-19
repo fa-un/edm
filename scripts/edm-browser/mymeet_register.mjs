@@ -86,10 +86,11 @@ const context = await chromium.launchPersistentContext(profileDir, {
   headless: false,
   locale: 'en-US',
   args: ['--disable-save-password-bubble', '--start-maximized'],
-  // Use the real maximized window instead of a fixed 1180x900 viewport: a
-  // modal reCAPTCHA can be clipped when the layout viewport is smaller than
-  // the window. Keep Retina scaling at 1 so the iframe is not rescaled.
-  viewport: null,
+  // Use a large desktop layout viewport instead of 1180x900: a modal
+  // reCAPTCHA can be clipped when the layout viewport is smaller than the
+  // window. Playwright does not allow deviceScaleFactor with a null viewport,
+  // so keep a fixed 1600x1000 desktop viewport and force scale 1.
+  viewport: { width: 1600, height: 1000 },
   deviceScaleFactor: 1,
 });
 

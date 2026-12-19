@@ -125,10 +125,11 @@ npm run mymeet:register -- --email exact-alias@iqdoctor.mywire.org
 
 The runner leaves the Terms of Service/data-processing checkbox and any CAPTCHA
 to the user in the visible window. It does not opt in to newsletters or solve
-CAPTCHA. It opens a maximized window (`viewport: null`,
-`deviceScaleFactor: 1`) and scrolls the reCAPTCHA challenge frame into view, so
-a modal challenge is not clipped by a fixed 1180x900 layout viewport. After the
-user accepts the displayed terms and continues (and completes any challenge), the runner detects the OTP screen and resumes automatically.
+CAPTCHA. It opens a maximized window with a 1600x1000 desktop layout
+viewport (`deviceScaleFactor: 1`) and scrolls the reCAPTCHA challenge frame
+into view, so a modal challenge is not clipped by the old 1180x900 viewport.
+After the user accepts the displayed terms and continues (and completes any
+challenge), the runner detects the OTP screen and resumes automatically.
 It reads IMAP from `mail.iqdoctor.mywire.org` using the existing Keychain entry
 for `admin@iqdoctor.pro`, searches Inbox/Junk, and accepts only a message from
 `hello@mymeet.ai` with the exact alias recipient, the expected subject, and a
