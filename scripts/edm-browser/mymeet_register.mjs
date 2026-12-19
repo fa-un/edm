@@ -85,6 +85,7 @@ const context = await chromium.launchPersistentContext(profileDir, {
   channel: 'chrome',
   headless: false,
   locale: 'en-US',
+  chromiumSandbox: true,
   args: ['--disable-save-password-bubble', '--start-maximized', '--force-device-scale-factor=1'],
   // Use the real maximized window: Playwright rejects deviceScaleFactor when
   // viewport is null, so the scale is forced with a Chrome flag instead. This
