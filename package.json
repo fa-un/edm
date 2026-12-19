@@ -7,6 +7,7 @@
     "browser:login:fresh": "npm --prefix scripts/edm-browser run login:fresh",
     "browser:open:fresh": "npm --prefix scripts/edm-browser run open:fresh",
     "browser:login:both": "npm --prefix scripts/edm-browser run login:both",
-    "browser:open:both": "npm --prefix scripts/edm-browser run open:both"
+    "browser:open:both": "npm --prefix scripts/edm-browser run open:both",
+    "mymeet:register": "npm --prefix scripts/edm-browser run mymeet:register --"
   }
 }

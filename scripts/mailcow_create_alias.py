@@ -50,7 +50,7 @@ def request(method: str, path: str, api_key: str, payload: dict | None = None):
 
 
 def aliases_for(mailbox: str, api_key: str) -> list[dict]:
-    path = f"/api/v1/get/time_limited_aliases/{quote(mailbox, safe='@') }"
+    path = f"/api/v1/get/time_limited_aliases/{quote(mailbox, safe='@')}"
     status, data, raw = request("GET", path, api_key)
     if status < 200 or status >= 300:
         raise MailcowError(f"Mailcow GET verification failed (HTTP {status}).")

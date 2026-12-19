@@ -104,30 +104,50 @@ retrieve mail only in SOGo. After checking MyMeet messages, move all MyMeet mail
 from Inbox to the `Inbox/mymeet` subfolder. Leave other mail untouched and
 verify both folders.
 
-After email verification, set a password only on MyMeet's first-time setup
-form. The user enters the displayed value in both fields and submits the form;
-the helper does not fill or submit browser forms. Do not plan another login
-after transcription. This process does not handle a password change or reset.
+## MyMeet registration through Playwright
 
-Generate a one-time password for manual entry with:
+Run the visible Chrome flow from the repository root:
 
 ```sh
-python3 scripts/password_handoff.py
+source ~/.config/zsh/api-keys.zsh
+npm run mymeet:register -- --new-alias
 ```
 
-The helper shows a random 24-character value, supports regeneration, and closes
-after five minutes. On macOS it switches to Homebrew Python 3.15 and uses Tk;
-other platforms use the local Tk window. If that interpreter is not installed
-or Tk cannot initialize, macOS uses a native dialog. It does not print or save the
-password, place it on the clipboard, or fill/submit the browser form. The user
-enters and confirms the password and submits the form. Close the window when
-done. Do not put the value in shell arguments, files, or logs.
+This creates one Mailcow alias through the API, opens a dedicated headed Chrome
+profile, and fills the signup email. Each alias gets a separate profile under
+`~/Library/Application Support/edm-browser/mymeet/<account-id>` with directory
+mode `700`; it holds session cookies, not the password. If the alias was already created,
+resume with the exact address printed by Mailcow instead of creating another:
 
-Email-code entry is in `scripts/sogo_otp_handoff.js`. Paste the helper into the
-Codex `cua_repl` context and call the example at its end with the exact alias
-returned by Mailcow (it must end in `@iqdoctor.mywire.org`). It checks that
-the tabs are SOGo and MyMeet, finds the freshest code for that alias from the visible SOGo messages, requires a MyMeet
-sender and a message no older than ten minutes, fills the MyMeet verification
-field, and clicks **Confirm**. It never prints or returns the code. Its result
-contains only the recipient, email time, final URL, and whether verification
-advanced. Do not print or store verification codes or passwords.
+```sh
+npm run mymeet:register -- --email exact-alias@iqdoctor.mywire.org
+```
+
+The runner leaves the Terms of Service/data-processing checkbox and any CAPTCHA
+to the user in the visible window. It does not opt in to newsletters or solve
+CAPTCHA. After the user accepts the displayed terms and continues (and completes
+any challenge), the runner detects the OTP screen and resumes automatically.
+It reads IMAP from `mail.iqdoctor.mywire.org` using the existing Keychain entry
+for `admin@iqdoctor.pro`, searches Inbox/Junk, and accepts only a message from
+`hello@mymeet.ai` with the exact alias recipient, the expected subject, and a
+six-digit code no older than ten minutes. The code is held in process memory,
+submitted to MyMeet, and never written to logs or files.
+
+The initial password is also a human gate: the runner stops on the two-password
+form and waits for the user to enter a new password in both fields and submit.
+It never generates, fills, or submits a password. After the account is ready,
+do not plan another login; this flow does not handle password changes or resets. The active Chrome profile is temporary
+authentication state; keep it private and remove it after the transcript is
+validated. Do not retry `--new-alias` after an uncertain registration outcome:
+inspect the exact alias/account state first.
+
+After the transcript and index entry are verified, remove that account's local
+session profile with:
+
+```sh
+npm run mymeet:register -- --forget-session --email exact-alias@iqdoctor.mywire.org
+```
+
+The older `scripts/sogo_otp_handoff.js` remains a CUA fallback for an already
+open SOGo tab; the Playwright runner uses IMAP directly and does not need the
+SOGo web UI for OTP retrieval.
