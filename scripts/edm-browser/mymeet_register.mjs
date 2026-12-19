@@ -243,6 +243,20 @@ function readOtp(recipientAddress) {
   return Buffer.from(match[0]);
 }
 
+async function readOtpWithRetry(recipientAddress, timeoutMs = 120_000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      return readOtp(recipientAddress);
+    } catch (error) {
+      lastError = error;
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+  }
+  throw lastError ?? new Error('otp_not_found');
+}
+
 try {
   const page = context.pages()[0] || (await context.newPage());
   let state = 'waiting';
@@ -287,8 +301,9 @@ try {
 
   let current = await pageState(page);
   if (current === 'email_otp') {
-    console.log('STATUS=reading_fresh_otp');
-    let otp = readOtp(recipient);
+    console.log('STATUS=waiting_for_fresh_otp ALIAS=' + recipient);
+    const otp = await readOtpWithRetry(recipient, 120_000);
+    console.log('STATUS=fresh_otp_found');
     try {
       const inputs = page.locator('input:visible');
       const fields = await inputs.evaluateAll((elements) => elements.map((element, index) => ({
@@ -309,7 +324,6 @@ try {
       }
     } finally {
       otp.fill(0);
-      otp = Buffer.alloc(0);
     }
     console.log(`STATUS=submitting_fresh_otp ALIAS=${recipient}`);
     const confirm = page.getByRole('button', { name: 'Confirm', exact: true });
