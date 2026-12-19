@@ -54,15 +54,41 @@ file; rerun the command to obtain a fresh token.
 
 ## Passwords and email codes
 
-Create each temporary alias in Mailcow at
-<https://mail.iqdoctor.mywire.org/user>, signed in as `admin@iqdoctor.pro`:
-**Spam email aliases → Generate random alias → 1 year → @iqdoctor.mywire.org →
-Add**. The description is optional. This creates a temporary alias, not a
-mailbox; messages are delivered to `admin@iqdoctor.pro`. Use the exact address
-returned by Mailcow. Do not create the alias on `@iqdoctor.pro` and then change
-its domain; that address will not receive mail. If sign-in is needed, use the
-Codex Desktop Password Manager entry for this site and do not copy credentials
-into notes or chat.
+Create each temporary alias through Mailcow's API helper (Python standard
+library only):
+
+```sh
+source ~/.config/zsh/api-keys.zsh
+python3 scripts/mailcow_create_alias.py
+```
+
+The helper defaults to delivery mailbox `admin@iqdoctor.pro`, domain
+`iqdoctor.mywire.org`, and a one-year lifetime (`8760` hours). It uses
+`MAILCOW_API_KEY` from the environment, creates a timestamp-described alias,
+then verifies it with `GET /api/v1/get/time_limited_aliases/{mailbox}` before
+printing the address and expiry. The exact API operations and fields are
+documented in the [Mailcow OpenAPI specification](https://github.com/mailcow/mailcow-dockerized/blob/master/data/web/api/openapi.yaml).
+You can override the delivery mailbox, lifetime, or description with
+`--mailbox`, `--validity-hours`, and `--description`; the alias domain is
+intentionally restricted to `iqdoctor.mywire.org`.
+
+Keep the key only in `~/.config/zsh/api-keys.zsh` with mode `600`; never put it
+in this repository, command arguments, logs, or chat. The key has administrative
+read/write access, and Mailcow's **Skip IP check for API** option is enabled
+because the VPN egress address can change. Treat it as a high-impact secret and
+rotate it if exposed. The request must include a non-empty `description`:
+Mailcow may answer HTTP 200 with an empty body and create nothing if it is
+omitted. The helper always checks the alias list after POST and never retries
+automatically. If verification is ambiguous or fails after POST, inspect the
+alias list before another attempt to avoid duplicates.
+
+The UI at <https://mail.iqdoctor.mywire.org/user> is a fallback only when API
+access is unavailable. Before using it after an uncertain API attempt, verify
+the alias list via GET or in the UI so the same alias is not created twice.
+This creates a temporary alias, not a mailbox; messages are delivered to
+`admin@iqdoctor.pro`. Use the exact address returned by Mailcow. Do not create
+the alias on `@iqdoctor.pro` and then change its domain; that address will not
+receive mail.
 
 Read verification messages separately in SOGo at
 <https://mail.iqdoctor.mywire.org/SOGo> (Inbox/Junk), signed in as
