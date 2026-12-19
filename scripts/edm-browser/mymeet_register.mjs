@@ -117,6 +117,7 @@ async function pageState(page) {
   if (url.origin !== 'https://app.mymeet.ai') return 'unexpected_origin';
   const body = await page.locator('body').innerText().catch(() => '');
   if (/We sent verification code on your email/i.test(body)) return 'email_otp';
+  if (/passwords? do not match|password (is )?incorrect|password is too weak/i.test(body)) return 'password_rejected';
   const passwordCount = await page.locator('input[type="password"]:visible').count().catch(() => 0);
   if (passwordCount === 2) return 'initial_password';
   if (await page.locator('iframe[title*="challenge"]:visible').count().catch(() => 0)) return 'captcha_challenge';
@@ -136,6 +137,10 @@ async function waitForState(page, allowed, timeoutMs = 15 * 60_000) {
     const state = await pageState(page);
     if (allowed.includes(state)) return state;
     if (state === 'page_closed') return 'page_closed';
+    if (state === 'password_rejected') {
+      console.log('STATUS=password_rejected');
+      return 'password_rejected';
+    }
     if (state === 'captcha_challenge') {
       // Leave the visible window open and poll until the user solves the
       // challenge or the page advances to the next step.
@@ -258,6 +263,7 @@ try {
     console.log(`STATUS=waiting_for_user_password ALIAS=${recipient}`);
     console.log('ACTION=enter_a_new_password_in_both_fields_and_submit_in_the_visible_window');
     current = await waitForState(page, ['account_ready'], 15 * 60_000);
+    if (current === 'password_rejected') throw new Error('password_rejected');
     if (current !== 'account_ready') throw new Error(`post_password_${current}`);
   }
 
