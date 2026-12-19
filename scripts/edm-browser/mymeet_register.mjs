@@ -2,11 +2,13 @@ import { chmod, lstat, mkdir, readFile, rm, unlink } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { createHash, randomInt } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { isConnectionRefused, isMissingPathError } from './mymeet_file_errors.mjs';
-import { classifyPageState } from './mymeet_page_state.mjs';
+import { classifyPageState, isCaptchaWaitTerminalState } from './mymeet_page_state.mjs';
+import { onboardingAction } from './mymeet_onboarding.mjs';
+import { acquireProfileOperationLock, assertProfileStopped } from './mymeet_profile.mjs';
 
 const repositoryDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const args = process.argv.slice(2);
@@ -22,20 +24,30 @@ if (forgetSession) {
   }
   const accountProfileId = createHash('sha256').update(recipient.toLowerCase()).digest('hex').slice(0, 20);
   const profileDir = path.join(homedir(), 'Library', 'Application Support', 'edm-browser', 'mymeet', accountProfileId);
+  let releaseOperationLock;
   try {
+    releaseOperationLock = acquireProfileOperationLock(profileDir);
+    process.once('exit', releaseOperationLock);
     const info = await lstat(profileDir);
     if (info.isSymbolicLink() || !info.isDirectory()) throw new Error('profile_path_not_directory');
+    await assertProfileStopped(profileDir);
     await rm(profileDir, { recursive: true, force: false });
     console.log('STATUS=session_profile_removed');
   } catch (error) {
     if (error?.code === 'ENOENT') {
       console.log('STATUS=session_profile_not_found');
+    } else if (error instanceof Error && error.message === 'profile_operation_in_progress') {
+      console.error('ERROR=profile_operation_in_progress');
+      process.exitCode = 1;
     } else {
-      console.error('ERROR=session_profile_cleanup_failed');
-      process.exit(1);
+      console.error(`ERROR=${error instanceof Error && error.message === 'profile_in_use' ? 'profile_in_use' : 'session_profile_cleanup_failed'}`);
+      process.exitCode = 1;
     }
+  } finally {
+    releaseOperationLock?.();
+    if (releaseOperationLock) process.off('exit', releaseOperationLock);
   }
-  process.exit(0);
+  process.exit(process.exitCode ?? 0);
 }
 
 if (newAlias === Boolean(recipient) || (emailIndex >= 0 && !recipient)) {
@@ -79,12 +91,17 @@ for (const name of Object.keys(process.env)) {
 const appSupport = path.join(homedir(), 'Library', 'Application Support', 'edm-browser');
 const accountProfileId = createHash('sha256').update(recipient.toLowerCase()).digest('hex').slice(0, 20);
 const profileDir = path.join(appSupport, 'mymeet', accountProfileId);
+let releaseOperationLock;
 try {
+  releaseOperationLock = acquireProfileOperationLock(profileDir);
+  process.once('exit', releaseOperationLock);
   await mkdir(profileDir, { recursive: true, mode: 0o700 });
   await chmod(appSupport, 0o700);
   await chmod(profileDir, 0o700);
 } catch {
-  console.error('STATUS=error ERROR=chrome_profile_setup_failed');
+  releaseOperationLock?.();
+  if (releaseOperationLock) process.off('exit', releaseOperationLock);
+  console.error('STATUS=error ERROR=profile_operation_or_setup_failed');
   process.exit(1);
 }
 
@@ -171,6 +188,8 @@ try {
   context = browser.contexts()[0];
   if (!context) throw new Error('chrome_default_context_missing');
 } catch (error) {
+  releaseOperationLock?.();
+  if (releaseOperationLock) process.off('exit', releaseOperationLock);
   console.error(`STATUS=error ERROR=${error instanceof Error ? error.message : 'visible_chrome_start_failed'}`);
   process.exit(1);
 }
@@ -259,15 +278,27 @@ async function pageState(page) {
   const url = new URL(page.url());
   const body = await page.locator('body').innerText();
   const passwordCount = await page.locator('input[type="password"]:visible').count();
+  const identityEmails = await page.locator(
+    '[data-testid*="user" i], [data-testid*="account" i], [aria-label*="user" i], [aria-label*="account" i], [aria-label*="profile" i]',
+  ).evaluateAll((elements) => [...new Set(elements.flatMap((element) => {
+    const style = window.getComputedStyle(element);
+    const rect = element.getBoundingClientRect();
+    if (style.display === 'none' || style.visibility === 'hidden' || rect.width === 0 || rect.height === 0) return [];
+    return `${element.innerText ?? ''} ${element.getAttribute('aria-label') ?? ''} ${element.getAttribute('title') ?? ''}`
+      .match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) ?? [];
+  }))]);
+  const identityEmail = identityEmails.length === 1 ? identityEmails[0] : '';
   const state = classifyPageState({
     origin: url.origin,
     path: url.pathname,
     body,
     passwordCount,
+    expectedEmail: recipient,
+    identityEmail,
   });
   if (state !== 'waiting') return state;
   try {
-    return classifyPageState({ origin: url.origin, path: url.pathname, body, passwordCount, captcha: await captchaState(page) });
+    return classifyPageState({ origin: url.origin, path: url.pathname, body, passwordCount, expectedEmail: recipient, identityEmail, captcha: await captchaState(page) });
   } catch {
     return 'captcha_detection_failed';
   }
@@ -290,6 +321,7 @@ async function waitForState(page, allowed, timeoutMs = 15 * 60_000) {
     }
     if (state === 'captcha_detection_failed') return state;
     if (state === 'onboarding_unknown_step') return state;
+    if (state === 'account_identity_unverified') return state;
     if (state === 'captcha_challenge') {
       // Leave the visible window open and poll until the user solves the
       // challenge or the page advances to the next step.
@@ -301,8 +333,7 @@ async function waitForState(page, allowed, timeoutMs = 15 * 60_000) {
       while (Date.now() < captchaDeadline) {
         await page.waitForTimeout(2000);
         const resolved = await pageState(page);
-        if (resolved === 'email_otp' || resolved === 'initial_password' || resolved === 'onboarding' || resolved === 'account_ready') return resolved;
-        if (resolved === 'site_error' || resolved === 'page_closed' || resolved === 'captcha_detection_failed') return resolved;
+        if (isCaptchaWaitTerminalState(resolved)) return resolved;
       }
       return 'captcha_challenge';
     }
@@ -352,53 +383,7 @@ async function readOtpWithRetry(recipientAddress, timeoutMs = 120_000) {
   throw lastError ?? new Error('otp_not_found');
 }
 
-function newTemporaryPassword() {
-  const groups = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '!@#$%_-'];
-  const alphabet = groups.join('');
-  const characters = groups.map((group) => group[randomInt(group.length)]);
-  for (let index = 0; index < 16; index += 1) characters.push(alphabet[randomInt(alphabet.length)]);
-  for (let index = characters.length - 1; index > 0; index -= 1) {
-    const swap = randomInt(index + 1);
-    [characters[index], characters[swap]] = [characters[swap], characters[index]];
-  }
-  const passwordBytes = Buffer.from(characters.join(''), 'utf8');
-  characters.fill('');
-  return passwordBytes;
-}
-
-async function setInitialPassword(page) {
-  const first = page.locator('input[name="passwordFirst"]:visible');
-  const second = page.locator('input[name="passwordSecond"]:visible');
-  const allPasswords = page.locator('input[type="password"]:visible');
-  if (await first.count() !== 1 || await second.count() !== 1 || await allPasswords.count() !== 2) {
-    throw new Error('initial_password_form_unexpected');
-  }
-  const register = page.getByRole('button', { name: 'Register', exact: true });
-  if (await register.count() !== 1 || !(await register.isEnabled())) throw new Error('register_button_not_unique');
-
-  const passwordBytes = newTemporaryPassword();
-  const password = passwordBytes.toString('utf8');
-  try {
-    await first.fill(password);
-    await second.fill(password);
-    await register.click();
-  } finally {
-    passwordBytes.fill(0);
-  }
-  console.log(`STATUS=initial_password_submitted ALIAS=${recipient}`);
-  const state = await waitForState(page, ['account_ready', 'onboarding'], 90_000);
-  if (state === 'password_rejected') throw new Error('password_rejected');
-  if (state !== 'account_ready' && state !== 'onboarding') throw new Error(`post_password_${state}`);
-  return state;
-}
-
 async function completeOnboarding(page) {
-  const answers = new Map([
-    ['/en/onboarding/referral-source', "I don't remember"],
-    ['/en/onboarding/occupation', 'Education & studies'],
-    ['/en/onboarding/use-case', 'Transcript'],
-    ['/en/onboarding/use-service', 'For myself'],
-  ]);
   // Six known onboarding routes plus one final account_ready check.
   const stepCount = 7;
   for (let step = 0; step < stepCount; step += 1) {
@@ -419,9 +404,22 @@ async function completeOnboarding(page) {
       if (await chooseFree.count() !== 1 || !(await chooseFree.isEnabled())) throw new Error('onboarding_free_plan_continue_not_unique');
       await chooseFree.click();
     } else {
-      const answer = answers.get(route);
-      if (!answer) throw new Error('onboarding_unknown_step');
-      const choice = page.getByText(answer, { exact: true });
+      const step = onboardingAction(route);
+      if (step.kind === 'unsupported') {
+        throw new Error('onboarding_unknown_step');
+      }
+      if (step.kind === 'user') {
+        console.log(`STATUS=waiting_for_user_onboarding ALIAS=${recipient} STEP=${route.split('/').at(-1)}`);
+        console.log('ACTION=answer_the_visible_profile_question_and_continue');
+        try {
+          await page.waitForURL((nextUrl) => nextUrl.pathname !== route, { timeout: 15 * 60_000 });
+        } catch (error) {
+          if (error instanceof Error && error.name === 'TimeoutError') throw new Error('onboarding_user_action_timeout');
+          throw error;
+        }
+        continue;
+      }
+      const choice = page.getByText(step.answer, { exact: true });
       if (await choice.count() !== 1 || !(await choice.isVisible())) throw new Error('onboarding_answer_not_unique');
       await choice.click();
       if (route !== '/en/onboarding/use-service') {
@@ -452,6 +450,7 @@ try {
     && /\/(?:sign-up|sign-in)\/?$/i.test(currentUrl.pathname);
   if (state === 'captcha_detection_failed') throw new Error(state);
   if (state === 'onboarding_unknown_step') throw new Error('onboarding_unknown_step');
+  if (state === 'account_identity_unverified') throw new Error(state);
   const resumedOnboarding = state === 'onboarding';
   if (state !== 'account_ready' && !resumedOnboarding && !isSignupPage) {
     await page.goto('https://app.mymeet.ai/en/sign-up', { waitUntil: 'domcontentloaded', timeout: 45_000 });
@@ -533,7 +532,10 @@ try {
   }
 
   if (current === 'initial_password') {
-    current = await setInitialPassword(page);
+    console.log(`STATUS=waiting_for_user_initial_password ALIAS=${recipient}`);
+    console.log('ACTION=enter_a_random_one_time_password_in_both_fields_and_submit_in_the_visible_window');
+    current = await waitForState(page, ['onboarding', 'account_ready'], 15 * 60_000);
+    if (current !== 'onboarding' && current !== 'account_ready') throw new Error(`initial_password_${current}`);
   }
 
   if (current === 'onboarding') {
@@ -551,4 +553,6 @@ try {
   // Disconnect Playwright but leave the visible Chrome window and persistent
   // per-alias profile open for the user to inspect or for a safe resume.
   if (browser?.isConnected()) await browser.close().catch(() => {});
+  releaseOperationLock?.();
+  if (releaseOperationLock) process.off('exit', releaseOperationLock);
 }

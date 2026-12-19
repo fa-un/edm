@@ -152,16 +152,28 @@ for `admin@iqdoctor.pro`, searches Inbox/Junk, and accepts only a message from
 six-digit code no older than ten minutes. The code is held in process memory,
 submitted to MyMeet, and never written to logs or files.
 
-After OTP, the runner generates a random initial password in memory, fills both
-password fields, and submits. It does not print or save the password; the
-workflow never logs in again, so password reset is out of scope. CAPTCHA and
-the Terms/data-processing action remain visible user gates. The runner then
-completes the observed onboarding answers (`I don't remember`, `Education &
-studies`, `Transcript`, `For myself`), skips the business offer, and selects
-only the `$0 Free` plan. Unknown onboarding routes or choices stop safely. The
-active Chrome profile is temporary authentication state; keep it private and
-remove it after the transcript is validated. Do not retry `--new-alias` after
-an uncertain registration outcome: inspect the exact alias/account state first.
+After OTP, the runner pauses for the user to set and submit the initial password
+in the visible window, then resumes when the page advances. It does not generate,
+enter, print, or save the password. CAPTCHA and Terms/data-processing consent
+also remain user actions. Factual onboarding questions (including referral source
+and occupation) pause for the user; task-intent answers (`Transcript`, `For
+myself`) may be selected automatically. The runner skips the business offer and
+selects only the `$0 Free` plan. Unknown onboarding routes stop safely. The
+runner reports `account_ready` only on a known dashboard route where the exact
+expected alias appears in a visible account/profile control. The active Chrome
+profile is temporary authentication state; keep it private and remove it after
+the transcript is validated. Registration/resume and cleanup take an exclusive
+per-alias operation lock; profile removal also refuses while Chrome's profile
+lock exists. A stale operation lock after forced process termination blocks
+further work until you verify no runner is active and remove that exact lock
+file. Do not retry
+`--new-alias` after an uncertain registration outcome: inspect the exact alias
+and account state first.
+
+The bridge requires its existing output directory to be owned by the current
+user with mode `0700`. It fails closed if that check fails; it does not change
+existing directory permissions. New transcript files and transient staging files
+must be mode `0600`.
 
 After the transcript and index entry are verified, remove that account's local
 session profile with:

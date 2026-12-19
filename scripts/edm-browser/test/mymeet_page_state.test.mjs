@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyPageState } from '../mymeet_page_state.mjs';
+import { classifyPageState, isCaptchaWaitTerminalState } from '../mymeet_page_state.mjs';
 import { isConnectionRefused, isMissingPathError } from '../mymeet_file_errors.mjs';
+import { onboardingAction } from '../mymeet_onboarding.mjs';
+import { acquireProfileOperationLock, assertProfileStopped } from '../mymeet_profile.mjs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 
 const base = {
   origin: 'https://app.mymeet.ai',
@@ -27,6 +32,14 @@ test('only visible captcha challenges block signup', () => {
   assert.equal(classifyPageState({ ...base, captcha: 'none' }), 'waiting');
 });
 
+test('CAPTCHA resume exits on every resulting terminal page, including unverified identity', () => {
+  for (const state of ['email_otp', 'initial_password', 'onboarding', 'account_ready', 'account_identity_unverified', 'site_error', 'page_closed']) {
+    assert.equal(isCaptchaWaitTerminalState(state), true);
+  }
+  assert.equal(isCaptchaWaitTerminalState('captcha_challenge'), false);
+  assert.equal(isCaptchaWaitTerminalState('waiting'), false);
+});
+
 test('captcha inspection failure is terminal instead of being treated as clear', () => {
   assert.equal(classifyPageState({ ...base, captcha: 'error' }), 'captcha_detection_failed');
 });
@@ -46,8 +59,22 @@ test('recognizes only known onboarding routes', () => {
   assert.equal(classifyPageState({ ...base, path: '/en/onboarding/unknown' }), 'onboarding_unknown_step');
 });
 
-test('reports account ready only on the app/dashboard surface', () => {
-  assert.equal(classifyPageState({ ...base, path: '/en', body: 'My meetings Upload recording' }), 'account_ready');
+test('automates task-intent onboarding and hands factual profile answers to the user', () => {
+  assert.deepEqual(onboardingAction('/en/onboarding/use-case'), { kind: 'answer', answer: 'Transcript' });
+  assert.deepEqual(onboardingAction('/en/onboarding/use-service'), { kind: 'answer', answer: 'For myself' });
+  assert.deepEqual(onboardingAction('/en/onboarding/referral-source'), { kind: 'user' });
+  assert.deepEqual(onboardingAction('/en/onboarding/occupation'), { kind: 'user' });
+  assert.deepEqual(onboardingAction('/en/onboarding/unknown'), { kind: 'unsupported' });
+});
+
+test('reports account ready only on a known dashboard route with both app controls', () => {
+  const expectedEmail = 'user@iqdoctor.mywire.org';
+  assert.equal(classifyPageState({ ...base, path: '/en', body: 'My meetings Upload recording', expectedEmail, identityEmail: expectedEmail }), 'account_ready');
+  assert.equal(classifyPageState({ ...base, path: '/en/dashboard', body: 'My meetings Upload recording', expectedEmail, identityEmail: expectedEmail }), 'account_ready');
+  assert.equal(classifyPageState({ ...base, path: '/en', body: 'My meetings Upload recording', expectedEmail }), 'account_identity_unverified');
+  assert.equal(classifyPageState({ ...base, path: '/en', body: 'My meetings Upload recording', expectedEmail, identityEmail: 'other@example.org' }), 'account_identity_unverified');
+  assert.equal(classifyPageState({ ...base, path: '/en/help', body: 'My meetings Upload recording' }), 'waiting');
+  assert.equal(classifyPageState({ ...base, path: '/en', body: 'Help: upload recording' }), 'waiting');
   assert.equal(classifyPageState({ ...base, path: '/en/sign-up', body: 'My meetings Upload recording' }), 'waiting');
   assert.equal(classifyPageState({ ...base, origin: 'https://evil.example' }), 'unexpected_origin');
 });
@@ -68,4 +95,29 @@ test('only connection refused is retryable while Chrome starts', () => {
   assert.equal(isConnectionRefused(new Error('connect ECONNREFUSED 127.0.0.1:1234')), true);
   assert.equal(isConnectionRefused({ code: 'EACCES', message: 'permission denied' }), false);
   assert.equal(isConnectionRefused(new Error('unexpected CDP response')), false);
+});
+
+test('profile cleanup refuses a live Chrome lock and accepts an unlocked profile', async () => {
+  const profile = await mkdtemp(path.join(tmpdir(), 'mymeet-profile-test-'));
+  try {
+    await assertProfileStopped(profile);
+    await writeFile(path.join(profile, 'SingletonLock'), 'test');
+    await assert.rejects(assertProfileStopped(profile), { message: 'profile_in_use' });
+  } finally {
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
+test('profile operation lock serializes runner and cleanup operations', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'mymeet-operation-test-'));
+  const profile = path.join(root, 'account');
+  try {
+    const releaseFirst = acquireProfileOperationLock(profile);
+    assert.throws(() => acquireProfileOperationLock(profile), { message: 'profile_operation_in_progress' });
+    releaseFirst();
+    const releaseSecond = acquireProfileOperationLock(profile);
+    releaseSecond();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
