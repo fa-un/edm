@@ -85,8 +85,12 @@ const context = await chromium.launchPersistentContext(profileDir, {
   channel: 'chrome',
   headless: false,
   locale: 'en-US',
-  args: ['--disable-save-password-bubble'],
-  viewport: { width: 1180, height: 900 },
+  args: ['--disable-save-password-bubble', '--start-maximized'],
+  // Use the real maximized window instead of a fixed 1180x900 viewport: a
+  // modal reCAPTCHA can be clipped when the layout viewport is smaller than
+  // the window. Keep Retina scaling at 1 so the iframe is not rescaled.
+  viewport: null,
+  deviceScaleFactor: 1,
 });
 
 const safeError = (code) => {
@@ -109,6 +113,15 @@ async function captchaState(page) {
     return { visibleChallenge };
   }).catch(() => ({ visibleChallenge: false }));
   return info.visibleChallenge ? 'captcha_challenge' : 'none';
+}
+
+async function revealCaptcha(page) {
+  // The challenge is an iframe in a modal. Scroll it into view so a clipped
+  // or off-screen widget cannot make the grid unsolvable.
+  const frame = page.locator('iframe[src*="/bframe"], iframe[title*="challenge"]').first();
+  if (await frame.count().catch(() => 0)) {
+    await frame.first().scrollIntoViewIfNeeded().catch(() => {});
+  }
 }
 
 async function pageState(page) {
@@ -145,6 +158,7 @@ async function waitForState(page, allowed, timeoutMs = 15 * 60_000) {
       // Leave the visible window open and poll until the user solves the
       // challenge or the page advances to the next step.
       console.log('STATUS=captcha_wait_user_visible_challenge_in_open_window');
+      await revealCaptcha(page);
       const captchaDeadline = Date.now() + 10 * 60_000;
       while (Date.now() < captchaDeadline) {
         await page.waitForTimeout(2000);
