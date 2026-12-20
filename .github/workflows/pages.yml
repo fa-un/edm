@@ -43,11 +43,33 @@ jobs:
             [[ "$source" == "AGENTS.md" ]] || cp -- "$source" _site/
           done
           mkdir -p _site/assets
-          # Platform transcript originals stay in Git for source fidelity but are not published to Pages.
+          # Copy only platform transcript files referenced by the approved digest batch.
           find assets -mindepth 1 -maxdepth 1 ! -name transcripts -exec cp -R -- {} _site/assets/ \;
-          test ! -e _site/assets/transcripts
-          test ! -e _site/assets/transcripts/cross_cutting_technologies_intro_transcript.md
-          test ! -e _site/assets/transcripts/2026-11-25_17-23-21_MyMeet_00-00_19-00.md
+          transcript_sources=(
+            "assets/transcripts/cross_cutting_technologies_intro_transcript.md"
+            "assets/transcripts/2026-11-25_17-23-21_MyMeet_00-00_19-00.md"
+            "Транскрибации/аудиозаписей/2026-10-08_15-03-29_MyMeet.md"
+            "Транскрибации/аудиозаписей/2026-11-19_14-08-37_MyMeet.md"
+            "Транскрибации/аудиозаписей/2026-11-19_14-08-37_MyMeet_01-14-20-end.md"
+            "Транскрибации/аудиозаписей/2026-11-25_17-23-21_MyMeet_19-82.md"
+            "Транскрибации/аудиозаписей/2026-12-03_14-06-57_MyMeet.md"
+            "Транскрибации/аудиозаписей/2026-12-03_14-06-57_MyMeet_31-131.md"
+            "Транскрибации/аудиозаписей/2026-12-03_14-06-57_MyMeet_131-end.md"
+            "Транскрибации/аудиозаписей/2026-12-03_17-03-51_MyMeet_00-100.md"
+            "Транскрибации/аудиозаписей/2026-12-03_17-03-51_MyMeet_100-end.md"
+            "Транскрибации/аудиозаписей/2026-12-07_14-08-53_MyMeet_full.md"
+            "Транскрибации/аудиозаписей/2026-12-10_18-59-07_MyMeet_00-100.md"
+            "Транскрибации/аудиозаписей/2026-12-10_18-59-07_MyMeet_100-end.md"
+          )
+          for source in "${transcript_sources[@]}"; do
+            test -s "$source"
+            mkdir -p "_site/$(dirname "$source")"
+            cp -- "$source" "_site/$source"
+            test -s "_site/$source"
+          done
+          test "$(find _site/assets/transcripts -maxdepth 1 -type f -name '*.md' | wc -l)" -eq 2
+          test "$(find _site/Транскрибации/аудиозаписей -type f -name '*.md' | wc -l)" -eq 12
+          test ! -e _site/Транскрибации/аудиозаписей/2026-12-07_14-08-53_MyMeet_81-30-end.md
           mkdir -p _site/ontology
           cp -- ontology/index.html ontology/knowledge_ontology.json ontology/knowledge_ontology_data.js ontology/erp_product_crosswalk.json _site/ontology/
           touch _site/.nojekyll
