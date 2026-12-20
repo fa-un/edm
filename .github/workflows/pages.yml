@@ -42,7 +42,12 @@ jobs:
           for source in *.md; do
             [[ "$source" == "AGENTS.md" ]] || cp -- "$source" _site/
           done
-          cp -R -- assets _site/assets
+          mkdir -p _site/assets
+          # Platform transcript originals stay in Git for source fidelity but are not published to Pages.
+          find assets -mindepth 1 -maxdepth 1 ! -name transcripts -exec cp -R -- {} _site/assets/ \;
+          test ! -e _site/assets/transcripts
+          test ! -e _site/assets/transcripts/cross_cutting_technologies_intro_transcript.md
+          test ! -e _site/assets/transcripts/2026-11-25_17-23-21_MyMeet_00-00_19-00.md
           mkdir -p _site/ontology
           cp -- ontology/index.html ontology/knowledge_ontology.json ontology/knowledge_ontology_data.js ontology/erp_product_crosswalk.json _site/ontology/
           touch _site/.nojekyll
