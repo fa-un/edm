@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { classifyPageState, isCaptchaWaitTerminalState } from '../mymeet_page_state.mjs';
 import { isConnectionRefused, isMissingPathError } from '../mymeet_file_errors.mjs';
-import { onboardingAction } from '../mymeet_onboarding.mjs';
+import { onboardingAction, onboardingDialogAction } from '../mymeet_onboarding.mjs';
 import { acquireProfileOperationLock, assertProfileStopped } from '../mymeet_profile.mjs';
+import { extractAccountMenuEmail } from '../mymeet_identity.mjs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -59,23 +60,41 @@ test('recognizes only known onboarding routes', () => {
   assert.equal(classifyPageState({ ...base, path: '/en/onboarding/unknown' }), 'onboarding_unknown_step');
 });
 
-test('automates task-intent onboarding and hands factual profile answers to the user', () => {
+test('automates only explicitly supported recurring onboarding answers', () => {
   assert.deepEqual(onboardingAction('/en/onboarding/use-case'), { kind: 'answer', answer: 'Transcript' });
   assert.deepEqual(onboardingAction('/en/onboarding/use-service'), { kind: 'answer', answer: 'For myself' });
-  assert.deepEqual(onboardingAction('/en/onboarding/referral-source'), { kind: 'user' });
-  assert.deepEqual(onboardingAction('/en/onboarding/occupation'), { kind: 'user' });
+  assert.deepEqual(onboardingAction('/en/onboarding/referral-source'), { kind: 'answer', answer: "I don't remember" });
+  assert.deepEqual(onboardingAction('/en/onboarding/occupation'), { kind: 'answer', answer: 'Education & studies' });
   assert.deepEqual(onboardingAction('/en/onboarding/unknown'), { kind: 'unsupported' });
 });
 
-test('reports account ready only on a known dashboard route with both app controls', () => {
+test('dismisses only the known MyMeet feature announcement dialog', () => {
+  assert.deepEqual(onboardingDialogAction('New feature Add audio or video by link Import files from YouTube and cloud drives! You can now submit audio and video for processing directly from a YouTube, Google Drive, or Yandex Disk link.'), { kind: 'dismiss', button: 'Great!' });
+  assert.deepEqual(onboardingDialogAction('Integration with the calendar The bot will join the meeting by itself! With a connected calendar the bot will automatically join your meetings. Connect with one click'), { kind: 'dismiss', button: 'Close' });
+  assert.deepEqual(onboardingDialogAction('Terms of Service and consent to processing'), { kind: 'keep' });
+  assert.deepEqual(onboardingDialogAction('New feature Add audio or video by link'), { kind: 'keep' });
+  assert.deepEqual(onboardingDialogAction('Integration with the calendar Connect with one click'), { kind: 'keep' });
+});
+
+test('extracts account identity only from a sign-out profile menu', () => {
+  assert.equal(extractAccountMenuEmail([
+    'wiyahu.ve@iqdoctor.mywire.org Wiyahu.ve\'s space Owner Free Usage analytics Sign Out',
+  ]), 'wiyahu.ve@iqdoctor.mywire.org');
+  assert.equal(extractAccountMenuEmail(['wiyahu.ve@iqdoctor.mywire.org Uploaded']), '');
+  assert.equal(extractAccountMenuEmail([
+    'user@example.org Wiyahu.ve\'s space Owner Free Sign Out other@example.org',
+  ]), '');
+});
+
+test('reports account ready only on a known dashboard route with observed meeting controls', () => {
   const expectedEmail = 'user@iqdoctor.mywire.org';
-  assert.equal(classifyPageState({ ...base, path: '/en', body: 'My meetings Upload recording', expectedEmail, identityEmail: expectedEmail }), 'account_ready');
-  assert.equal(classifyPageState({ ...base, path: '/en/dashboard', body: 'My meetings Upload recording', expectedEmail, identityEmail: expectedEmail }), 'account_ready');
-  assert.equal(classifyPageState({ ...base, path: '/en', body: 'My meetings Upload recording', expectedEmail }), 'account_identity_unverified');
-  assert.equal(classifyPageState({ ...base, path: '/en', body: 'My meetings Upload recording', expectedEmail, identityEmail: 'other@example.org' }), 'account_identity_unverified');
-  assert.equal(classifyPageState({ ...base, path: '/en/help', body: 'My meetings Upload recording' }), 'waiting');
-  assert.equal(classifyPageState({ ...base, path: '/en', body: 'Help: upload recording' }), 'waiting');
-  assert.equal(classifyPageState({ ...base, path: '/en/sign-up', body: 'My meetings Upload recording' }), 'waiting');
+  assert.equal(classifyPageState({ ...base, path: '/en', body: 'My meetings Add new meeting', expectedEmail, identityEmail: expectedEmail }), 'account_ready');
+  assert.equal(classifyPageState({ ...base, path: '/en/dashboard', body: 'My meetings Add new meeting', expectedEmail, identityEmail: expectedEmail }), 'account_ready');
+  assert.equal(classifyPageState({ ...base, path: '/en', body: 'My meetings Add new meeting', expectedEmail }), 'account_identity_unverified');
+  assert.equal(classifyPageState({ ...base, path: '/en', body: 'My meetings Add new meeting', expectedEmail, identityEmail: 'other@example.org' }), 'account_identity_unverified');
+  assert.equal(classifyPageState({ ...base, path: '/en/help', body: 'My meetings Add new meeting' }), 'waiting');
+  assert.equal(classifyPageState({ ...base, path: '/en', body: 'Help: add new meeting' }), 'waiting');
+  assert.equal(classifyPageState({ ...base, path: '/en/sign-up', body: 'My meetings Add new meeting' }), 'waiting');
   assert.equal(classifyPageState({ ...base, origin: 'https://evil.example' }), 'unexpected_origin');
 });
 

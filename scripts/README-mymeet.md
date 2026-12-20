@@ -135,34 +135,70 @@ resume with the exact address printed by Mailcow instead of creating another:
 npm run mymeet:register -- --email exact-alias@iqdoctor.mywire.org
 ```
 
+For uploads through remote Playwright CDP, `chooser.setFiles` has a 50 MB transfer
+limit. If the audio-only file exceeds it, re-encode the complete recording as mono
+MP3 at 64 kbit/s and 24 kHz, then verify the duration with `ffprobe` and confirm
+the result is below 50 MB before uploading. Never trim the recording to fit.
+
 The runner leaves the Terms of Service/data-processing checkbox and any CAPTCHA
 to the user in the visible window. It does not opt in to newsletters or solve
-CAPTCHA. It opens a maximized window (`viewport: null`, scale forced to 1
-via `--force-device-scale-factor=1`) and scrolls the reCAPTCHA challenge frame
+CAPTCHA. It opens Chrome in the background (`open -g`, with
+`--disable-session-crashed-bubble` to suppress the Restore Pages prompt; `viewport: null`,
+scale forced to 1 via `--force-device-scale-factor=1`) and scrolls the reCAPTCHA challenge frame
 into view, so a modal challenge is not clipped by a fixed or mismatched
 viewport. After the user accepts the displayed terms and continues (and
 completes any challenge), the runner detects the OTP screen and resumes
 automatically.
+Keep routine interaction on the Playwright/CDP connection; do not activate or
+raise the Chrome window. After a user completes a required visible step (for
+example, CAPTCHA or entering the one-time initial password), wait for the
+runner's page-state transition and continue from that state without taking
+focus back from the user's current app. If Chrome nevertheless displays
+Restore Pages, verify that it is Chrome's recovery UI in this isolated MyMeet
+profile, dismiss only that recovery prompt, then verify the current MyMeet URL
+and runner state. Do not close unrelated tabs/dialogs or restart alias creation
+because of this prompt. If the prompt cannot be identified safely, stop UI
+actions and keep the profile available for inspection.
 The runner keeps the same Chrome window/profile open when it reports an error
 or times out, so the state remains inspectable and can be resumed with
 `--email`.
+When verifying the expected alias, the runner opens the workspace menu only
+when needed, reads the exact signed-in address, then closes that menu with
+Escape and waits for the overlay to disappear before navigating. If an overlay
+still blocks a control, re-read the page state and dismiss only its known
+non-binding prompt; never click through an overlay or repeat an upload blindly.
 It reads IMAP from `mail.iqdoctor.mywire.org` using the existing Keychain entry
 for `admin@iqdoctor.pro`, searches Inbox/Junk, and accepts only a message from
 `hello@mymeet.ai` with the exact alias recipient, the expected subject, and a
 six-digit code no older than ten minutes. The code is held in process memory,
 submitted to MyMeet, and never written to logs or files.
 
-After OTP, the runner pauses for the user to set and submit the initial password
-in the visible window, then resumes when the page advances. It does not generate,
-enter, print, or save the password. CAPTCHA and Terms/data-processing consent
-also remain user actions. Factual onboarding questions (including referral source
-and occupation) pause for the user; task-intent answers (`Transcript`, `For
-myself`) may be selected automatically. The runner skips the business offer and
-selects only the `$0 Free` plan. Unknown onboarding routes stop safely. The
+After OTP, the runner invokes `python3 scripts/password_handoff.py` and waits
+while the user copies the temporary one-time password into both MyMeet fields
+and submits the form. The runner never reads or logs the password. CAPTCHA and
+Terms/data-processing consent also remain user actions. Onboarding automation
+matches exact known routes and exact options: `Transcript`, `For myself`, the
+previously selected `I don't remember`, and `Education & studies` (university
+course instructor). It skips the non-binding B2B offer using `Go to the app`
+and selects only the `$0 Free` plan. It does not infer answers from similar
+text: an unknown route, changed option, ambiguous control, or unexpected
+question stops safely for inspection. Keep separate decisions for terms,
+CAPTCHA, and account credentials; those are not onboarding questions to skip.
+runner dismisses only the non-binding MyMeet `New feature` dialog when its text
+identifies adding audio/video by link and importing from YouTube/cloud drives,
+using its `Great!` button. It also dismisses the optional calendar-integration
+prompt only when its text matches the automatic meeting-join offer, by clicking
+`Close`; it must never click `Connect with one click`, which would grant
+calendar access. Other dialogs remain open. This avoids known informational
+overlays without accepting permissions or hiding unknown steps.
 runner reports `account_ready` only on a known dashboard route where the exact
 expected alias appears in a visible account/profile control. The active Chrome
 profile is temporary authentication state; keep it private and remove it after
-the transcript is validated. Registration/resume and cleanup take an exclusive
+the transcript is validated. Close the isolated Chrome session after the
+transcript has been saved through the bridge and its receipt, file hash, and
+first/last timestamps have been checked. Keep it open only while processing,
+copying, retrying a failed save, or waiting for a user-required step; do not
+close it merely because registration finished. Registration/resume and cleanup take an exclusive
 per-alias operation lock; profile removal also refuses while Chrome's profile
 lock exists. A stale operation lock after forced process termination blocks
 further work until you verify no runner is active and remove that exact lock

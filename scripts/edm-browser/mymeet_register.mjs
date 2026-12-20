@@ -7,8 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { isConnectionRefused, isMissingPathError } from './mymeet_file_errors.mjs';
 import { classifyPageState, isCaptchaWaitTerminalState } from './mymeet_page_state.mjs';
-import { onboardingAction } from './mymeet_onboarding.mjs';
+import { onboardingAction, onboardingDialogAction } from './mymeet_onboarding.mjs';
 import { acquireProfileOperationLock, assertProfileStopped } from './mymeet_profile.mjs';
+import { extractAccountMenuEmail } from './mymeet_identity.mjs';
 
 const repositoryDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const args = process.argv.slice(2);
@@ -137,7 +138,7 @@ async function connectVisibleChrome() {
     if (!isMissingPathError(error)) throw new Error('stale_chrome_devtools_port_cleanup_failed');
   }
   const launched = spawnSync('/usr/bin/open', [
-    '-na',
+    '-g', '-n', '-a',
     '/Applications/Google Chrome.app',
     '--args',
     '--remote-debugging-port=0',
@@ -146,6 +147,7 @@ async function connectVisibleChrome() {
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-save-password-bubble',
+    '--disable-session-crashed-bubble',
     '--start-maximized',
     '--force-device-scale-factor=1',
     '--new-window',
@@ -275,19 +277,47 @@ async function captchaGeometry(page) {
 
 async function pageState(page) {
   if (page.isClosed()) return 'page_closed';
+  const dialogs = page.getByRole('dialog');
+  for (let index = 0; index < await dialogs.count(); index += 1) {
+    const dialog = dialogs.nth(index);
+    const action = onboardingDialogAction(await dialog.innerText());
+    if (action.kind !== 'dismiss') continue;
+    const dismiss = dialog.getByRole('button', { name: action.button, exact: true });
+    if (await dismiss.count() !== 1 || !(await dismiss.isEnabled())) {
+      throw new Error('known_announcement_dismiss_not_unique');
+    }
+    await dismiss.click();
+  }
   const url = new URL(page.url());
   const body = await page.locator('body').innerText();
   const passwordCount = await page.locator('input[type="password"]:visible').count();
-  const identityEmails = await page.locator(
-    '[data-testid*="user" i], [data-testid*="account" i], [aria-label*="user" i], [aria-label*="account" i], [aria-label*="profile" i]',
-  ).evaluateAll((elements) => [...new Set(elements.flatMap((element) => {
+  const readAccountMenuTexts = async () => page.getByText('Sign Out', { exact: true }).evaluateAll((elements) => elements.flatMap((element) => {
     const style = window.getComputedStyle(element);
     const rect = element.getBoundingClientRect();
     if (style.display === 'none' || style.visibility === 'hidden' || rect.width === 0 || rect.height === 0) return [];
-    return `${element.innerText ?? ''} ${element.getAttribute('aria-label') ?? ''} ${element.getAttribute('title') ?? ''}`
-      .match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) ?? [];
-  }))]);
-  const identityEmail = identityEmails.length === 1 ? identityEmails[0] : '';
+    let ancestor = element;
+    for (let depth = 0; ancestor && depth < 12; depth += 1, ancestor = ancestor.parentElement) {
+      const text = ancestor.innerText ?? '';
+      if (/\bsign out\b/i.test(text) && /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(text)) return [text];
+    }
+    return [];
+  }));
+  let accountMenuTexts = await readAccountMenuTexts();
+  let openedAccountMenuForCheck = false;
+  const workspaceButtons = page.locator('button').filter({ hasText: /'s space$/i });
+  if (accountMenuTexts.length === 0) {
+    if (await workspaceButtons.count() === 1 && await workspaceButtons.isVisible()) {
+      await workspaceButtons.click();
+      openedAccountMenuForCheck = true;
+      await page.getByText('Sign Out', { exact: true }).waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
+      accountMenuTexts = await readAccountMenuTexts();
+    }
+  }
+  const identityEmail = extractAccountMenuEmail(accountMenuTexts);
+  if (openedAccountMenuForCheck) {
+    await page.keyboard.press('Escape');
+    await page.locator('#workspaces-dropdown').waitFor({ state: 'hidden', timeout: 3000 });
+  }
   const state = classifyPageState({
     origin: url.origin,
     path: url.pathname,
@@ -440,7 +470,6 @@ async function completeOnboarding(page) {
 
 try {
   const page = context.pages()[0] || (await context.newPage());
-  await page.bringToFront();
   let state = 'waiting';
   if (page.url().startsWith('https://app.mymeet.ai/')) {
     state = await pageState(page);
@@ -533,7 +562,12 @@ try {
 
   if (current === 'initial_password') {
     console.log(`STATUS=waiting_for_user_initial_password ALIAS=${recipient}`);
-    console.log('ACTION=enter_a_random_one_time_password_in_both_fields_and_submit_in_the_visible_window');
+    console.log('ACTION=password_handoff_window_opened_for_user_entry');
+    const handoff = spawnSync('python3', [path.join(repositoryDirectory, 'scripts', 'password_handoff.py')], {
+      encoding: 'utf8',
+      stdio: 'ignore',
+    });
+    if (handoff.error || handoff.status !== 0) throw new Error('password_handoff_failed');
     current = await waitForState(page, ['onboarding', 'account_ready'], 15 * 60_000);
     if (current !== 'onboarding' && current !== 'account_ready') throw new Error(`initial_password_${current}`);
   }

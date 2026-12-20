@@ -35,7 +35,7 @@ export function classifyPageState({ origin, path, body = '', passwordCount = 0, 
   if (/verify you are human|robot check|i'm not a robot/i.test(body)) return 'captcha_prompt';
   if (onboardingPaths.has(path)) return 'onboarding';
   if (/^\/(?:[^/]+\/)?onboarding(?:\/|$)/i.test(path)) return 'onboarding_unknown_step';
-  if (dashboardPaths.has(path) && /my meetings/i.test(body) && /upload recording/i.test(body)) {
+  if (dashboardPaths.has(path) && /my meetings/i.test(body) && /add new meeting/i.test(body)) {
     return expectedEmail && identityEmail.toLowerCase() === expectedEmail.toLowerCase()
       ? 'account_ready'
       : 'account_identity_unverified';
