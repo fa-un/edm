@@ -10,6 +10,7 @@
     "browser:open:both": "npm --prefix scripts/edm-browser run open:both",
     "browser:check:its": "npm --prefix scripts/edm-browser run check:its",
     "browser:check:fresh": "npm --prefix scripts/edm-browser run check:fresh",
-    "browser:check:both": "npm --prefix scripts/edm-browser run check:both"
+    "browser:check:both": "npm --prefix scripts/edm-browser run check:both",
+    "mymeet:register": "npm --prefix scripts/edm-browser run mymeet:register --"
   }
 }

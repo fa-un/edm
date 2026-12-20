@@ -12,7 +12,9 @@
     "check:its": "node readiness.mjs its",
     "check:fresh": "node readiness.mjs fresh",
     "check:both": "node readiness.mjs both",
-    "test": "node --test ./readiness-checks.test.mjs"
+    "mymeet:register": "node mymeet_register.mjs",
+    "test": "node --test ./readiness-checks.test.mjs",
+    "test:mymeet": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "playwright": "^1.65.2"

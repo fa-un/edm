@@ -17,11 +17,24 @@ import secrets
 import sys
 import tempfile
 import threading
+import stat
 from pathlib import Path
 from urllib.parse import urlsplit
 
 MAX_BODY_BYTES = 25 * 1024 * 1024
 ALLOWED_ORIGINS = {"https://app.mymeet.ai"}
+
+
+def validate_private_output_directory(directory: Path) -> None:
+    """Require a pre-existing, owner-controlled 0700 transcript directory."""
+    try:
+        info = directory.lstat()
+    except OSError as error:
+        raise OSError("output_directory_unavailable") from error
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        raise OSError("output_directory_not_directory")
+    if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise PermissionError("output_directory_permissions")
 
 
 class BridgeServer(http.server.ThreadingHTTPServer):
@@ -113,7 +126,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         temporary: str | None = None
         try:
-            self.server.output.parent.mkdir(parents=True, exist_ok=True)
+            validate_private_output_directory(self.server.output.parent)
             fd, temporary = tempfile.mkstemp(prefix=".mymeet-", suffix=".tmp", dir=self.server.output.parent)
             with os.fdopen(fd, "wb") as stream:
                 stream.write(payload)
@@ -125,6 +138,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise OSError("round_trip_mismatch")
             # Hard-link creation is atomic and fails if the destination exists.
             os.link(saved, self.server.output)
+            if stat.S_IMODE(self.server.output.stat().st_mode) != 0o600:
+                self.server.output.unlink(missing_ok=True)
+                raise OSError("output_file_permissions")
             saved.unlink()
             temporary = None
         except FileExistsError:
@@ -153,7 +169,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def receive(args: argparse.Namespace) -> int:
-    output = Path(args.output).expanduser().resolve()
+    output = Path(args.output).expanduser().absolute()
     if output.suffix.lower() != ".md":
         print("ERROR: output path must end in .md", file=sys.stderr)
         return 2
@@ -162,6 +178,11 @@ def receive(args: argparse.Namespace) -> int:
         return 2
     if args.timeout <= 0:
         print("ERROR: timeout must be positive", file=sys.stderr)
+        return 2
+    try:
+        validate_private_output_directory(output.parent)
+    except (OSError, PermissionError) as error:
+        print(f"ERROR: {error}", file=sys.stderr)
         return 2
 
     token = secrets.token_urlsafe(24)
