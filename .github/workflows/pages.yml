@@ -27,6 +27,9 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@v6.0.0
 
+      - name: Validate attestation scores
+        run: python3 scripts/validate_attestation_scores.py
+
       - name: Validate and rebuild ontology data bundle
         run: |
           python3 ontology/validate_knowledge_ontology.py
