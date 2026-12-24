@@ -66,20 +66,20 @@ def validate(html):
     criteria = MakeupTable("criteria")
     criteria.feed(html)
     required = {
-        "Telemost": ["3", "15"],
-        "Ранняя регистрация в 1С": ["3", "15"],
-        "Посещение по датам": ["1", "5"],
-        "Ответы и обсуждение": ["1", "5"],
-        "Практикумы по датам": ["1", "2", "5", "10", "2"],
+        "Telemost": ["3"],
+        "Ранняя регистрация в 1С": ["3"],
+        "Посещение по датам": ["1"],
+        "Ответы и обсуждение": ["1"],
+        "Практикумы по датам": ["1", "2", "2"],
     }
     for label, amounts in required.items():
         matches = [row for row in criteria.rows if row and row[0].startswith(label)]
-        if len(matches) != 1 or len(matches[0]) != 4:
+        if len(matches) != 1 or len(matches[0]) != 3:
             errors.append(f"{label} — отсутствует отдельная строка критериев")
             continue
-        found = re.findall(r"\d+(?:[,.]\d+)?", matches[0][2])
+        found = re.findall(r"\d+(?:[,.]\d+)?", matches[0][1])
         if found != amounts:
-            errors.append(f"{label} — отсутствуют сырые или пересчитанные баллы")
+            errors.append(f"{label} — изменены баллы в ведомости")
     return errors
 
 
