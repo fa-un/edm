@@ -1,4 +1,4 @@
-"""Check that the public makeup table contains concrete scores."""
+"""Check public semester criteria and makeup scores."""
 from html.parser import HTMLParser
 from pathlib import Path
 import re
@@ -6,8 +6,9 @@ import sys
 
 
 class MakeupTable(HTMLParser):
-    def __init__(self):
+    def __init__(self, section_id="makeup-assignments"):
         super().__init__()
+        self.section_id = section_id
         self.in_section = False
         self.in_table = False
         self.in_row = False
@@ -17,7 +18,7 @@ class MakeupTable(HTMLParser):
         self.cell = []
 
     def handle_starttag(self, tag, attrs):
-        if tag == "section" and dict(attrs).get("id") == "makeup-assignments":
+        if tag == "section" and dict(attrs).get("id") == self.section_id:
             self.in_section = True
         if not self.in_section:
             return
@@ -62,6 +63,23 @@ def validate(html):
             errors.append(f"{task} — не указаны конкретные баллы")
         if re.search(r"устанавлива|назнача|определя|согласовыва", score, re.I):
             errors.append(f"{task} — вместо баллов указана заглушка")
+    criteria = MakeupTable("criteria")
+    criteria.feed(html)
+    required = {
+        "Telemost": ["3", "15"],
+        "Ранняя регистрация в 1С": ["3", "15"],
+        "Посещение по датам": ["1", "5"],
+        "Ответы и обсуждение": ["1", "5"],
+        "Практикумы по датам": ["1", "2", "5", "10", "2"],
+    }
+    for label, amounts in required.items():
+        matches = [row for row in criteria.rows if row and row[0].startswith(label)]
+        if len(matches) != 1 or len(matches[0]) != 4:
+            errors.append(f"{label} — отсутствует отдельная строка критериев")
+            continue
+        found = re.findall(r"\d+(?:[,.]\d+)?", matches[0][2])
+        if found != amounts:
+            errors.append(f"{label} — отсутствуют сырые или пересчитанные баллы")
     return errors
 
 
@@ -71,4 +89,4 @@ if __name__ == "__main__":
     if errors:
         print("\n".join(errors), file=sys.stderr)
         sys.exit(1)
-    print("Баллы в таблице добора указаны")
+    print("Баллы семестра и добора проверены")
