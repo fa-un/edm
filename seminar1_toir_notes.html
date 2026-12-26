@@ -9,7 +9,7 @@
 
 </head>
 <body class="toir-notes"><div class="page">
-<header><div class="eyebrow">Управление данными предприятия · Тема 4</div><h1>Планирование ТОиР<br>в 1С:ERP</h1><div class="header-links"><a href="https://docs.google.com/presentation/d/109eD0A_a8kYas-_4LkptvQvo3ecQEMDt/edit">Практикум «Планирование ТОиР»</a><br>Семинар 1 по управлению активами<a href="index.html">Программа курса</a></div></header>
+<header><div class="eyebrow">Управление данными предприятия · Тема 4</div><h1>Планирование ТОиР<br>в 1С:ERP</h1><div class="header-links"><a href="https://docs.google.com/presentation/d/109eD0A_a8kYas-_4LkptvQvo3ecQEMDt/edit">Практикум «Планирование ТОиР»</a><br>Семинар 1 по управлению активами · <a href="index.html">Программа курса</a></div></header>
 <nav aria-label="Содержание"><strong>В этой записке</strong><a href="#why-toir">Зачем нужна подсистема ТОиР</a><a href="#process-map">Процессы службы эксплуатации и ремонтов</a><a href="#object-map">Карта создаваемых объектов</a><a href="#common-definitions">Общие понятия</a><a href="#section-1">1. Объекты эксплуатации, узлы ОЭ, классы ОЭ, номенклатуры</a>
 <a href="#section-2">2. Структура предприятия и ресурсные спецификации</a>
 <a href="#section-3">3. Планирование работ ТОиР</a>
@@ -110,8 +110,8 @@
 <td>«Текущий ремонт», «Капитальный ремонт (первый)»</td>
 </tr>
 <tr>
-<td>Номенклатура</td>
-<td>Справочник учитываемых материалов, изделий и работ. В строке выбирается конкретная позиция</td>
+<td>Позиция номенклатуры</td>
+<td>Отдельная запись в справочнике учитываемых материалов, изделий и работ; в строках документов выбирается конкретная позиция</td>
 <td>Ремкомплект или работа «ТР тех. уст. xx.yy»</td>
 </tr>
 </tbody></table></div>
@@ -520,11 +520,11 @@
 <ol>
 <li><a href="https://docs.google.com/presentation/d/109eD0A_a8kYas-_4LkptvQvo3ecQEMDt/edit">Практикум «Планирование ТОиР»</a>. Схема процессов службы эксплуатации и ремонтов — слайд 6; параметры интерфейса приведены по учебному примеру. Нумерация этой записки соответствует Google Slides и <a href="assets/downloads/Семинар 1_Драфт 14-10-23.pptx">PPTX-версии 2023 года</a> (1–41). В PDF-драфте семинара 1 за 2024 год отсутствует прежний слайд 6: его страницы 1–5 соответствуют слайдам 1–5, страница 6 — слайду 7, страницы 7–40 — слайдам 8–41. Отличия и пределы сверки приведены в <a href="toir_source_crosswalk.html">карте соответствия версий</a>.</li>
 <li><a href="assets/mes.html">Методические материалы 1С:ERP — HTML-версия</a>: § 1.2.1–1.2.2, 1.2.5 и раздел 2 «Управление ремонтами». <a href="assets/mes.html">Версия с иллюстрациями</a>.</li>
-<li>Глоссарий ERP 2.6 (<a href="https://its.1c.ru/db/erp26doc#bookmark:Glossary:Glossary"><code>https://its.1c.ru/db/erp26doc#bookmark:Glossary:Glossary</code></a>) — термин «Узел объекта эксплуатации»; обслуживание и ремонт объектов эксплуатации (<a href="https://its.1c.ru/db/erp26doc/bookmark/equipmentrepairandservice/EquipmentRepairAndService"><code>https://its.1c.ru/db/erp26doc/bookmark/equipmentrepairandservice/EquipmentRepairAndService</code></a>) — отдельный контур, набор функций которого зависит от включённых опций; ремонтное производство (<a href="https://its.1c.ru/db/erp26doc/content/169/hdoc"><code>https://its.1c.ru/db/erp26doc/content/169/hdoc</code></a>) — связанный, но отдельный производственный сценарий. Эти материалы дают версионный терминологический ориентир и не подтверждают, что на занятии или в учебной базе были включены указанные опции.
+<li>Глоссарий ERP 2.6 (<a href="https://its.1c.ru/db/erp26doc#bookmark:Glossary:Glossary"><code>https://its.1c.ru/db/erp26doc#bookmark:Glossary:Glossary</code></a>) — термин «Узел объекта эксплуатации»; обслуживание и ремонт объектов эксплуатации (<a href="https://its.1c.ru/db/erp26doc/bookmark/equipmentrepairandservice/EquipmentRepairAndService"><code>https://its.1c.ru/db/erp26doc/bookmark/equipmentrepairandservice/EquipmentRepairAndService</code></a>) — отдельный контур, набор функций которого зависит от включённых опций; ремонтное производство (<a href="https://its.1c.ru/db/erp26doc/content/169/hdoc"><code>https://its.1c.ru/db/erp26doc/content/169/hdoc</code></a>) — связанный, но отдельный производственный сценарий. Эти материалы дают версионный терминологический ориентир и не подтверждают, что на занятии или в учебной базе были включены указанные опции.</li>
 <li><a href="index.html">Рабочая программа дисциплины — программа курса</a>: § 5.1, темы 2 «Производство» и 4 «Управление активами».</li>
 <li>Рукописная схема, приложенная к запросу: исходная логика переходов ОЭ → класс → ремонтный цикл → вид ремонта → материалы и работы → номенклатура.</li>
 </ol>
-<p><a href="index.html">Программа курса</a><a href="%D0%9A%D0%BE%D0%BD%D1%82%D1%80%D0%BE%D0%BB%D1%8C%D0%BD%D1%8B%D0%B5%20%D0%B2%D0%BE%D0%BF%D1%80%D0%BE%D1%81%D1%8B%20%D0%B8%20%D1%80%D0%B0%D1%81%D0%BF%D0%B8%D1%81%D0%B0%D0%BD%D0%B8%D0%B5.html">Хронология материалов и сведения о занятиях</a> · <a href="seminar1_toir_notes.html">HTML-версия записки</a></p>
+<p><a href="index.html">Программа курса</a> · <a href="%D0%9A%D0%BE%D0%BD%D1%82%D1%80%D0%BE%D0%BB%D1%8C%D0%BD%D1%8B%D0%B5%20%D0%B2%D0%BE%D0%BF%D1%80%D0%BE%D1%81%D1%8B%20%D0%B8%20%D1%80%D0%B0%D1%81%D0%BF%D0%B8%D1%81%D0%B0%D0%BD%D0%B8%D0%B5.html">Хронология материалов и сведения о занятиях</a></p>
 </main>
 <footer>Пояснительная записка к учебному примеру. Схемы и оформление доступны без подключения к интернету. Ссылки на материалы курса работают при хранении файлов в одной папке.</footer>
 </div></body></html>
