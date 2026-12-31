@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from datetime import date
 from functools import lru_cache
 from html.parser import HTMLParser
+import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
@@ -31,15 +33,285 @@ RELATION_TYPES = {
     "hypothesis", "used-in", "computed-by",
 }
 COVERAGE_STATUSES = {
-    "materialAvailability": {"available", "partial", "unavailable", "unknown"},
-    "deliveryStatus": {"confirmed", "not_confirmed", "unknown"},
-    "assessmentStatus": {"record_present", "record_absent", "unknown"},
+    "materialAvailability": {"available", "partial", "unavailable", "unknown", "not-assessed", "not-applicable"},
+    "deliveryStatus": {"confirmed", "not_confirmed", "unknown", "not-assessed", "not-applicable"},
+    "assessmentStatus": {"record_present", "record_absent", "unknown", "not-assessed", "not-applicable"},
 }
+EPISTEMIC_TYPES = {"source-wording", "inference", "hypothesis", "unresolved"}
+CLAIM_POLARITIES = {"positive", "negative"}
+POLARITY_ASSESSMENTS = {"assessed", "not-assessed"}
+EVIDENCE_DIRECTNESS = {"direct", "indirect", "unknown", "not-applicable"}
+EVIDENCE_SUFFICIENCY = {"sufficient", "insufficient", "not-assessed", "not-applicable"}
+SOURCE_QUALITY = {"primary-only", "secondary-only", "mixed", "not-assessed", "not-applicable"}
+CLASSIFICATION_STATUSES = {"classified", "unresolved"}
+METHOD_CANDIDATE_TYPES = {"practice", "model", "metric", "standard", "method", "product-workflow"}
+RELATION_DECISIONS = {"accepted-source-stated", "accepted-conditional", "not-published"}
 AUDIT_REPORTS = {
     "ontology/source_audit/html-01-10.md",
     "ontology/source_audit/html-11-20.md",
     "ontology/source_audit/attachments.md",
 }
+
+
+def validate_event_claim(event: dict, assertions_by_id: dict[str, dict]) -> list[str]:
+    """Validate evidence boundaries for a record act or a physical occurrence."""
+    errors: list[str] = []
+    event_id = event.get("id", "<missing-id>")
+    event_type = event.get("eventType")
+    if event_type not in {"record-act", "physical-occurrence"}:
+        return [f"event claim {event_id} has invalid eventType"]
+
+    def check_refs(field: str, aspect: str, *, required: bool = False) -> None:
+        refs = event.get(field, [])
+        if not isinstance(refs, list):
+            errors.append(f"event claim {event_id} {field} must be an array")
+            return
+        if required and not refs:
+            errors.append(f"event claim {event_id} {field} is required")
+            return
+        for ref in refs:
+            if not isinstance(ref, dict) or not ref.get("assertionId"):
+                errors.append(f"event claim {event_id} {field} must reference an event assertion")
+                continue
+            assertion_id = ref.get("assertionId")
+            assertion = assertions_by_id.get(assertion_id)
+            if (
+                not assertion
+                or assertion.get("claimType") != "event"
+                or assertion.get("epistemicType") != "source-wording"
+                or assertion.get("evidenceStatus") != "direct"
+                or assertion.get("evidenceDirectness") != "direct"
+                or not assertion.get("locator")
+            ):
+                errors.append(f"event claim {event_id} {field} requires a direct located event-specific source assertion")
+                continue
+            expected_target = {"type": "event", "id": event_id, "eventType": event_type, "aspect": aspect}
+            if assertion.get("target") != expected_target:
+                errors.append(f"event claim {event_id} {field} assertion does not target this event and {aspect}")
+
+    check_refs("evidenceRefs", event_type, required=True)
+    for value_field, refs_field, aspect in (("eventDate", "eventDateEvidenceRefs", "event-date"), ("actor", "actorEvidenceRefs", "actor")):
+        if event.get(value_field) is not None:
+            if not isinstance(event.get(value_field), str) or not event[value_field].strip():
+                errors.append(f"event claim {event_id} {value_field} must be non-empty text")
+            check_refs(refs_field, aspect, required=True)
+        elif event.get(refs_field):
+            errors.append(f"event claim {event_id} {refs_field} has no corresponding {value_field}")
+    return errors
+
+
+def validate_coverage_state(
+    axis: str,
+    value: dict,
+    scope: dict,
+    assertions_by_id: dict[str, dict],
+    sources_by_id: dict[str, dict],
+    topic_id: int,
+) -> list[str]:
+    """Validate evidence and scope semantics for one coverage axis value."""
+    errors: list[str] = []
+    owner = f"coverage topic {topic_id} {axis}"
+    allowed = COVERAGE_STATUSES.get(axis)
+    if not isinstance(value, dict) or not allowed or value.get("status") not in allowed:
+        return [f"{owner} has invalid status"]
+    status = value["status"]
+    refs = list(value.get("evidenceIds") or [])
+    if value.get("sourceAssertionId"):
+        refs.append(value["sourceAssertionId"])
+    if status in {"not-assessed", "not-applicable"}:
+        if refs:
+            errors.append(f"{owner} {status} cannot carry evidence refs")
+        if not value.get("reason"):
+            errors.append(f"{owner} {status} requires a reason")
+        return errors
+    if status == "unknown" and not refs and not value.get("reason"):
+        errors.append(f"{owner} unknown requires evidence or a reason")
+    if status != "unknown" and not refs:
+        errors.append(f"{owner} status {status} requires direct evidence")
+    for ref in refs:
+        assertion = assertions_by_id.get(ref)
+        if (
+            not assertion
+            or assertion.get("claimType") != "coverage"
+            or assertion.get("evidenceStatus") != "direct"
+            or assertion.get("epistemicType") != "source-wording"
+            or assertion.get("evidenceDirectness") != "direct"
+            or assertion.get("evidenceSufficiency") != "sufficient"
+        ):
+            errors.append(f"{owner} references non-direct/unresolved/missing coverage assertion {ref!r}")
+        elif assertion.get("target") != {"type": "coverage", "id": f"topic-{topic_id}", "axis": axis}:
+            errors.append(f"{owner} references coverage assertion {ref!r} with a different target")
+        else:
+            source = sources_by_id.get(assertion.get("sourceId"), {})
+            source_path = _path_key(source.get("uri", ""))
+            raw_paths = scope.get("sourcePaths", []) if isinstance(scope, dict) else []
+            scope_paths = {path for path in raw_paths if isinstance(path, str)} if isinstance(raw_paths, list) else set()
+            section = scope.get("indexSection") if isinstance(scope, dict) else None
+            locator = assertion.get("locator")
+            if source_path not in scope_paths:
+                errors.append(f"{owner} assertion {ref!r} source is outside reviewScope.sourcePaths")
+            if not isinstance(section, str) or not isinstance(locator, str) or not locator.startswith(section + ","):
+                errors.append(f"{owner} assertion {ref!r} locator does not match reviewScope.indexSection")
+    if status in {"unavailable", "not_confirmed", "record_absent"} and (
+        not isinstance(scope, dict) or not scope.get("corpusVersion") or not scope.get("indexSection")
+    ):
+        errors.append(f"{owner} absence finding requires a bounded reviewed scope")
+    return errors
+
+
+def validate_relation_candidate_register(root: Path, assertions_by_id: dict[str, dict], sources_by_id: dict[str, dict]) -> list[str]:
+    """Reconcile the disposition register to exact audited rows and ontology assertions."""
+    path = root / "ontology/relation_candidate_dispositions.json"
+    if not path.is_file():
+        return ["relation candidate disposition register is missing"]
+    try:
+        register = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return [f"cannot load relation candidate disposition register: {exc}"]
+    errors: list[str] = []
+    metadata = register.get("inventoryMetadata") if isinstance(register, dict) else None
+    candidates = register.get("candidates") if isinstance(register, dict) else None
+    if not isinstance(metadata, dict) or not isinstance(candidates, list):
+        return ["relation candidate disposition register requires inventoryMetadata and candidates"]
+
+    audit_paths = metadata.get("expectedSourceCounts")
+    expected_total = metadata.get("expectedTotal")
+    if not isinstance(audit_paths, dict) or type(expected_total) is not int:
+        errors.append("relation candidate register metadata has invalid expected counts")
+        audit_paths = {}
+    row_keys: set[str] = set()
+    audit_rows_by_path: dict[str, set[str]] = {}
+    parsed_audit_rows: dict[str, dict[str, dict[str, str]]] = {}
+    for audit_path in audit_paths:
+        report_path = root / audit_path
+        if audit_path not in AUDIT_REPORTS or not report_path.is_file():
+            errors.append(f"relation candidate register references missing/unrecognized audit report {audit_path!r}")
+            continue
+        current_source = None
+        report_rows: dict[str, dict[str, str]] = {}
+        for line in report_path.read_text(encoding="utf-8").splitlines():
+            heading = re.search(r"`([^`]+\.(?:html?|pdf|pptx))`", line)
+            if heading:
+                current_source = heading.group(1)
+            if not line.startswith("|"):
+                continue
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if len(cells) < 3 or cells[0] in {"#", "ID", "---", "---:"}:
+                continue
+            row_id = cells[0].strip("`")
+            if not (re.fullmatch(r"\d+", row_id) or re.fullmatch(r"\d+-R\d+", row_id) or re.fullmatch(r"[ALS]\d+", row_id) or re.fullmatch(r"(?:PDF|S[12])-R\d+", row_id)):
+                continue
+            if not current_source:
+                continue
+            # The first-audit numbered tables use a new source heading; prefixed A/L/S
+            # registries also identify their source in the heading above the table.
+            normalized_id = f"{int(row_id):02d}" if row_id.isdigit() else row_id
+            key = f"{PurePosixPath(current_source).name}:{normalized_id}"
+            # Audit tables share an invariant layout: ID, exact locator, statement,
+            # then a status cell whose leading token(s) are D/C/I/H modality metadata.
+            row_text = " ".join(cells[1:])
+            status_cell = cells[3] if len(cells) > 3 else ""
+            explicitly_excluded = bool(re.match(r"(?:\*\*)?EXCLUDED(?:\*\*)?(?:\s|/|:|$)", status_cell, re.IGNORECASE))
+            source_status_match = re.match(r"(?:\*\*)?([DCIH](?:/[DCIH])*)(?:\*\*)?", status_cell)
+            report_rows[key] = {
+                "sourceDocument": current_source,
+                "sourceLocator": cells[1] if len(cells) > 1 else "",
+                "candidateStatement": cells[2] if len(cells) > 2 else "",
+                "sourceStatus": source_status_match.group(1) if source_status_match else "",
+                "eligible": not explicitly_excluded,
+            }
+            if report_rows[key]["eligible"]:
+                row_keys.add(key)
+                audit_rows_by_path.setdefault(audit_path, set()).add(key)
+        parsed_audit_rows[audit_path] = report_rows
+    # Attachment reports enumerate eligible rows alongside product observations
+    # and exclusions. Retain only the explicitly classified eligible row IDs.
+    attachment_report = (root / "ontology/source_audit/attachments.md").read_text(encoding="utf-8") if (root / "ontology/source_audit/attachments.md").is_file() else ""
+    eligible_attachment_ids: set[str] = set()
+    for line in attachment_report.splitlines():
+        if "reusable relation-eligible" not in line:
+            continue
+        for token in re.findall(r"\b(PDF|S1|S2)-R(\d+)(?:[–-]R?(\d+))?", line):
+            prefix, start_text, end_text = token
+            start = int(start_text)
+            end = int(end_text) if end_text else start
+            eligible_attachment_ids.update(f"{prefix}-R{number:02d}" for number in range(start, end + 1))
+    attachment_keys = audit_rows_by_path.get("ontology/source_audit/attachments.md", set())
+    eligible_attachment_keys = {
+        key for key in attachment_keys if key.rpartition(":")[2] in eligible_attachment_ids
+    }
+    row_keys = (row_keys - attachment_keys) | eligible_attachment_keys
+    audit_rows_by_path["ontology/source_audit/attachments.md"] = eligible_attachment_keys
+    actual_source_counts = {audit_path: len(audit_rows_by_path.get(audit_path, set())) for audit_path in audit_paths}
+    if any(type(audit_paths.get(audit_path)) is not int or audit_paths[audit_path] != count for audit_path, count in actual_source_counts.items()):
+        errors.append("relation candidate register expectedSourceCounts do not match parsed eligible audit rows")
+    if len(candidates) != expected_total or expected_total != sum(actual_source_counts.values()):
+        errors.append("relation candidate register metadata total does not match candidates/source counts")
+    counts = Counter()
+    seen: set[str] = set()
+    normalized_seen: set[str] = set()
+    for row in candidates:
+        if not isinstance(row, dict):
+            errors.append("relation candidate register contains a non-object row")
+            continue
+        row_id = row.get("auditRowId")
+        if not isinstance(row_id, str) or row_id in seen:
+            errors.append(f"relation candidate register has missing/duplicate audit row ID {row_id!r}")
+            continue
+        seen.add(row_id)
+        audit_path = row.get("auditFilePath")
+        source_document = row.get("sourceDocument")
+        if audit_path not in audit_paths or not isinstance(source_document, str) or row_id != f"{source_document}:{row_id.partition(':')[2]}":
+            errors.append(f"candidate {row_id} has inconsistent source/audit references")
+        key = f"{PurePosixPath(source_document).name}:{row_id.partition(':')[2]}"
+        normalized_seen.add(key)
+        if key not in row_keys:
+            errors.append(f"candidate {row_id} does not match an exact audited relation row")
+        row_source, _, row_suffix = row_id.rpartition(":")
+        audit_key = f"{PurePosixPath(row_source).name}:{row_suffix}"
+        audit_row = parsed_audit_rows.get(audit_path, {}).get(audit_key)
+        if audit_row:
+            for field in ("sourceDocument", "sourceLocator", "sourceStatus", "candidateStatement"):
+                same_document = field == "sourceDocument" and isinstance(row.get(field), str) and PurePosixPath(row[field]).name == audit_row[field]
+                if row.get(field) != audit_row[field] and not same_document:
+                    errors.append(f"candidate {row_id} {field} does not match the source-audit row")
+        if not isinstance(row.get("sourceLocator"), str) or not row.get("sourceLocator", "").strip():
+            errors.append(f"candidate {row_id} has no source locator")
+        if not isinstance(row.get("sourceStatus"), str) or not re.fullmatch(r"[DCIH](?:/[DCIH])*", row.get("sourceStatus", "")):
+            errors.append(f"candidate {row_id} has invalid source modality/status")
+        decision = row.get("candidateDecision")
+        if decision not in {"accepted-source-stated", "accepted-conditional", "not-published", "indirect", "rejected", "unchecked", "out-of-scope"}:
+            errors.append(f"candidate {row_id} has invalid decision")
+        counts[decision] += 1
+        assertion_id = row.get("ontologyAssertionId")
+        if decision in {"accepted-source-stated", "accepted-conditional"}:
+            assertion = assertions_by_id.get(assertion_id)
+            if not assertion or assertion.get("claimType") != "relation":
+                errors.append(f"accepted candidate {row_id} has no relation source assertion")
+            else:
+                source = sources_by_id.get(assertion.get("sourceId"), {})
+                if _path_key(source.get("uri", "")) != _path_key(source_document):
+                    errors.append(f"accepted candidate {row_id} source document differs from ontology assertion source")
+                assertion_locator = assertion.get("locator", "")
+                if (
+                    audit_path not in assertion_locator
+                    or row_id.rpartition(":")[2] not in assertion_locator
+                    or not audit_row
+                    or not any(reference in assertion_locator for reference in re.findall(r"`([^`]+)`", audit_row["sourceLocator"]))
+                ):
+                    errors.append(f"accepted candidate {row_id} is not cited by its ontology assertion locator")
+                if decision == "accepted-source-stated" and (assertion.get("epistemicType") != "source-wording" or assertion.get("evidenceStatus") != "direct"):
+                    errors.append(f"accepted-source-stated candidate {row_id} is not source-wording/direct")
+                if decision == "accepted-conditional" and assertion.get("epistemicType") != "inference":
+                    errors.append(f"accepted-conditional candidate {row_id} is not an inference")
+        elif assertion_id is not None:
+            errors.append(f"non-accepted candidate {row_id} must not acquire an ontology assertion mapping")
+    if normalized_seen != row_keys:
+        errors.append(f"relation candidate register row IDs do not reconcile to audits (missing={len(row_keys-normalized_seen)}, extra={len(normalized_seen-row_keys)})")
+    expected_counts = metadata.get("dispositionCounts")
+    if not isinstance(expected_counts, dict) or any(counts.get(decision, 0) != count for decision, count in expected_counts.items()) or any(decision not in expected_counts and count for decision, count in counts.items()):
+        errors.append("relation candidate register dispositionCounts do not match decisions")
+    return errors
 
 
 def _path_key(value: str) -> str:
@@ -61,6 +333,56 @@ def _local_path(reference: str, root: Path, base: str = "") -> tuple[Path, str] 
     elif base and not path_part.startswith("/"):
         path_part = str(PurePosixPath(base).parent / path_part)
     return (root / path_part.lstrip("/"), unquote(parsed.fragment))
+
+
+def _locator_matches_source(locator: str, source: dict, root: Path) -> bool:
+    """Check explicit URI/path locators against their source, preserving descriptive locators.
+
+    Human-readable locators are scoped by the assertion's sourceId. When a
+    locator explicitly names a document or fragment, that reference must stay
+    within the source URI; fragment suffixes can refine the linked document.
+    """
+    if not isinstance(locator, str) or not isinstance(source.get("uri"), str):
+        return False
+    source_uri = source["uri"]
+    source_parts = urlsplit(source_uri)
+    source_path = unquote(source_parts.path)
+    text = locator.strip()
+    explicit = re.match(r"^(#[^\s,·]+|(?:https?://[^\s,·]+|[^\s,·]+\.(?:html?|pdf|pptx)(?:#[^\s,·]+)?))", text, re.IGNORECASE)
+    if not explicit:
+        return True
+    reference = explicit.group(1).rstrip("`)]}")
+    if reference.startswith("#"):
+        same_document = bool(source_path or source_parts.netloc)
+        fragment = unquote(urlsplit(reference).fragment)
+        if same_document and fragment and not source_parts.scheme and not source_parts.netloc:
+            target = root / source_path.lstrip("/")
+            if target.suffix.lower() in {".html", ".htm"}:
+                parser = _parse_html(target)
+                return bool(parser and fragment in parser.ids)
+        return same_document
+
+    ref_parts = urlsplit(reference)
+    if source_parts.scheme or source_parts.netloc:
+        same_document = (
+            ref_parts.scheme.lower() == source_parts.scheme.lower()
+            and ref_parts.netloc.lower() == source_parts.netloc.lower()
+            and unquote(ref_parts.path) == source_path
+        )
+    else:
+        same_document = _path_key(reference) == _path_key(source_uri)
+    if not same_document:
+        return False
+
+    fragment = unquote(ref_parts.fragment)
+    if fragment and not source_parts.scheme and not source_parts.netloc:
+        target = root / source_path.lstrip("/")
+        if target.suffix.lower() in {".html", ".htm"}:
+            parser = _parse_html(target)
+            if not parser or fragment not in parser.ids:
+                return False
+
+    return True
 
 
 class HtmlIndex(HTMLParser):
@@ -146,7 +468,7 @@ def validate_ontology(
     if not isinstance(data, dict):
         return ["ontology root must be a JSON object"]
 
-    required_arrays = ("clusters", "terms", "sources", "sourceAssertions", "actions", "functions", "links", "elementLinks", "methodPractices", "coverage")
+    required_arrays = ("clusters", "terms", "sources", "sourceAssertions", "actions", "functions", "links", "elementLinks", "methodPractices", "coverage", "eventClaims")
     for key in required_arrays:
         if not isinstance(data.get(key), list):
             errors.append(f"{key} must be a JSON array")
@@ -157,6 +479,10 @@ def validate_ontology(
         return errors
 
     meta = data["meta"]
+    if meta.get("schemaVersion") != "3.0" or meta.get("previousSchemaVersion") != "2.0":
+        errors.append("meta schema version must declare the 3.0 transition from 2.0")
+    if not meta.get("schemaCompatibility"):
+        errors.append("meta.schemaCompatibility must document the schema transition")
     clusters = data["clusters"]
     terms = data["terms"]
     sources = data["sources"]
@@ -167,6 +493,7 @@ def validate_ontology(
     element_links = data["elementLinks"]
     methods = data["methodPractices"]
     coverage = data["coverage"]
+    event_claims = data["eventClaims"]
 
     term_ids = _ids(terms, "term", errors)
     source_ids = _ids(sources, "source-record", errors)
@@ -181,9 +508,45 @@ def validate_ontology(
 
     sources_by_id = {row.get("id"): row for row in sources if row.get("id")}
     assertions_by_id = {row.get("id"): row for row in assertions if row.get("id")}
+    errors.extend(validate_relation_candidate_register(root, assertions_by_id, sources_by_id))
     terms_by_id = {row.get("id"): row for row in terms if row.get("id")}
     actions_by_id = {row.get("id"): row for row in actions if row.get("id")}
     functions_by_id = {row.get("id"): row for row in functions if row.get("id")}
+
+    # Validate every assertion target independently of whether a consumer record
+    # references it. Relation assertions are also audit candidates, so their
+    # typed endpoints must resolve even when no link row publishes them.
+    method_ids = {row.get("id") for row in methods if isinstance(row.get("id"), str)}
+    coverage_ids = {f"topic-{number}" for number in range(1, 8)}
+    for assertion in assertions:
+        owner = f"source assertion {assertion.get('id')}"
+        target = assertion.get("target")
+        if not isinstance(target, dict):
+            continue
+        target_type, target_id = target.get("type"), target.get("id")
+        target_sets = {
+            "term": term_ids,
+            "action": action_ids,
+            "function": function_ids,
+            "methodPractice": method_ids,
+            "coverage": coverage_ids,
+        }
+        if target_type in target_sets and target_id not in target_sets[target_type]:
+            errors.append(f"{owner} target does not resolve in {target_type} collection")
+        elif target_type == "coverage" and target.get("axis") not in COVERAGE_STATUSES:
+            errors.append(f"{owner} has invalid coverage target axis")
+        elif target_type == "relation":
+            if target_id != assertion.get("id"):
+                errors.append(f"{owner} relation target id must match its assertion id")
+            for endpoint_name in ("from", "to"):
+                raw_endpoint = target.get(endpoint_name)
+                endpoint = {"type": "term", "id": raw_endpoint} if isinstance(raw_endpoint, str) else raw_endpoint
+                if not isinstance(endpoint, dict):
+                    errors.append(f"{owner} relation target has missing typed {endpoint_name} endpoint")
+                    continue
+                endpoint_set = target_sets.get(endpoint.get("type"))
+                if endpoint_set is None or endpoint.get("id") not in endpoint_set:
+                    errors.append(f"{owner} relation target has dangling/wrong-type {endpoint_name} endpoint")
 
     for key, expected in (("distinctConceptNodes", len(terms)), ("sourceRecordCount", len(sources)), ("sourceAssertionCount", len(assertions)), ("methodPracticeCount", len(methods))):
         if meta.get(key) != expected:
@@ -210,13 +573,45 @@ def validate_ontology(
     if not relation_types or not relation_types <= RELATION_TYPES:
         errors.append("meta.relationTypes contains unsupported values or is empty")
     kinds = set(meta.get("kindVocabulary", []))
-    if not kinds or "unclassified" not in kinds:
-        errors.append("meta.kindVocabulary must include unclassified")
+    if not kinds or "unclassified" not in kinds or "unknown" in kinds:
+        errors.append("meta.kindVocabulary must include unclassified and must not include unknown")
     levels = meta.get("entityLevelVocabulary", [])
-    if set(levels) != {"class", "instance", "not-applicable", "unknown"}:
-        errors.append("meta.entityLevelVocabulary has an invalid value set")
-    if meta.get("entityLevels") != levels:
-        errors.append("meta.entityLevels must exactly match meta.entityLevelVocabulary")
+    if levels != ["class", "instance"]:
+        errors.append("meta.entityLevelVocabulary must contain only class and instance")
+    if meta.get("classificationStatusVocabulary") != ["classified", "unresolved"]:
+        errors.append("meta.classificationStatusVocabulary has an invalid value set")
+    for key, allowed in (("epistemicTypeVocabulary", EPISTEMIC_TYPES), ("claimPolarityVocabulary", CLAIM_POLARITIES), ("polarityAssessmentVocabulary", POLARITY_ASSESSMENTS), ("evidenceDirectnessVocabulary", EVIDENCE_DIRECTNESS), ("evidenceSufficiencyVocabulary", EVIDENCE_SUFFICIENCY), ("sourceQualityVocabulary", SOURCE_QUALITY), ("candidateTypeVocabulary", METHOD_CANDIDATE_TYPES)):
+        values = meta.get(key)
+        if not isinstance(values, list) or set(values) != allowed:
+            errors.append(f"meta.{key} does not match the supported vocabulary")
+    corpus_review = meta.get("sourceCorpusReview")
+    if not isinstance(corpus_review, dict) or corpus_review.get("manifest") != "ontology/source_corpus_manifest.json" or not corpus_review.get("scope"):
+        errors.append("meta.sourceCorpusReview must identify the manifest and reviewed scope")
+        corpus_review = {}
+    else:
+        manifest_path = root / corpus_review["manifest"]
+        if not manifest_path.is_file():
+            errors.append("meta.sourceCorpusReview manifest is missing")
+        else:
+            manifest_hash = "sha256:" + hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+            if corpus_review.get("version") != manifest_hash:
+                errors.append("meta.sourceCorpusReview version does not match the manifest SHA-256")
+        date_record = corpus_review.get("assessmentDate")
+        if not isinstance(date_record, dict):
+            errors.append("meta.sourceCorpusReview.assessmentDate must record a documented or not-recorded date state")
+        elif date_record.get("status") == "not-recorded":
+            if date_record.get("date") is not None or not isinstance(date_record.get("reason"), str) or not date_record["reason"].strip():
+                errors.append("meta.sourceCorpusReview assessmentDate not-recorded requires no date and a reason")
+        elif date_record.get("status") == "documented":
+            date_value = date_record.get("date")
+            try:
+                parsed_date = date.fromisoformat(date_value) if isinstance(date_value, str) else None
+            except ValueError:
+                parsed_date = None
+            if not parsed_date or parsed_date.isoformat() != date_value or not isinstance(date_record.get("provenance"), str) or not date_record["provenance"].strip():
+                errors.append("meta.sourceCorpusReview documented assessmentDate requires an ISO date and provenance")
+        else:
+            errors.append("meta.sourceCorpusReview assessmentDate status must be documented or not-recorded")
     if set(meta.get("methodPracticeVerificationStatuses", [])) != ALLOWED_METHOD_STATUSES:
         errors.append("meta.methodPracticeVerificationStatuses must contain exactly the four supported statuses")
 
@@ -225,16 +620,67 @@ def validate_ontology(
         if not all(source.get(key) for key in ("uri", "kind")):
             errors.append(f"source {source.get('id')} is missing uri/kind")
     for assertion in assertions:
+        owner = f"source assertion {assertion.get('id')}"
         if assertion.get("sourceId") not in source_ids:
-            errors.append(f"source assertion {assertion.get('id')} has dangling sourceId")
-        if assertion.get("claimType") not in {"definition", "action", "function", "relation", "method_practice", "coverage"}:
-            errors.append(f"source assertion {assertion.get('id')} has invalid claimType")
+            errors.append(f"{owner} has dangling sourceId")
+        if assertion.get("claimType") not in {"definition", "action", "function", "relation", "method_practice", "coverage", "event"}:
+            errors.append(f"{owner} has invalid claimType")
         if assertion.get("evidenceStatus") not in ALLOWED_EVIDENCE:
-            errors.append(f"source assertion {assertion.get('id')} has invalid evidenceStatus")
+            errors.append(f"{owner} has invalid evidenceStatus")
         if not all(assertion.get(key) for key in ("claimText", "locator", "modality")):
-            errors.append(f"source assertion {assertion.get('id')} is missing claimText/locator/modality")
+            errors.append(f"{owner} is missing claimText/locator/modality")
+        if assertion.get("epistemicType") not in EPISTEMIC_TYPES:
+            errors.append(f"{owner} has invalid epistemicType")
+        polarity_status = assertion.get("polarityAssessment")
+        if polarity_status not in POLARITY_ASSESSMENTS:
+            errors.append(f"{owner} has invalid polarityAssessment")
+        if polarity_status == "assessed" and assertion.get("claimPolarity") not in CLAIM_POLARITIES:
+            errors.append(f"{owner} assessed polarity must be positive or negative")
+        if polarity_status == "not-assessed" and "claimPolarity" in assertion:
+            errors.append(f"{owner} not-assessed polarity must not carry a polarity value")
+        if assertion.get("evidenceDirectness") not in EVIDENCE_DIRECTNESS:
+            errors.append(f"{owner} has invalid evidenceDirectness")
+        if assertion.get("evidenceSufficiency") not in EVIDENCE_SUFFICIENCY:
+            errors.append(f"{owner} has invalid evidenceSufficiency")
+        if assertion.get("sourceQuality") not in SOURCE_QUALITY:
+            errors.append(f"{owner} has invalid sourceQuality")
+        if assertion.get("evidenceStatus") == "secondary-only" and assertion.get("sourceQuality") != "secondary-only":
+            errors.append(f"{owner} secondary-only evidenceStatus requires matching sourceQuality")
+        basis = assertion.get("sourceBasis")
+        if (
+            not isinstance(basis, dict)
+            or basis.get("sourceId") != assertion.get("sourceId")
+            or basis.get("locator") != assertion.get("locator")
+            or basis.get("uri") != sources_by_id.get(assertion.get("sourceId"), {}).get("uri")
+        ):
+            errors.append(f"{owner} sourceBasis must retain its sourceId and locator")
+        source = sources_by_id.get(assertion.get("sourceId"))
+        if source and not _locator_matches_source(assertion.get("locator", ""), source, root):
+            errors.append(f"{owner} locator names a document outside source {source.get('id')} or a missing local HTML fragment")
+        target = assertion.get("target")
+        expected_target = {"definition": "term", "action": "action", "function": "function", "relation": "relation", "method_practice": "methodPractice", "coverage": "coverage", "event": "event"}.get(assertion.get("claimType"))
+        if not isinstance(target, dict) or target.get("type") != expected_target or not target.get("id"):
+            errors.append(f"{owner} has missing or mismatched typed target")
+        if assertion.get("claimType") == "event" and (
+            target.get("aspect") not in {"record-act", "physical-occurrence", "event-date", "actor"}
+            or target.get("eventType") not in {"record-act", "physical-occurrence"}
+        ):
+            errors.append(f"{owner} has invalid event target aspect/type")
+        old_evidence = assertion.get("evidenceStatus")
+        if old_evidence == "direct" and (assertion.get("evidenceDirectness") != "direct" or assertion.get("evidenceSufficiency") != "sufficient"):
+            errors.append(f"{owner} direct status must remain direct and sufficient only for source wording")
+        if old_evidence == "indirect" and assertion.get("evidenceDirectness") != "indirect":
+            errors.append(f"{owner} indirect status must remain indirect")
+        if old_evidence == "contradicted" and assertion.get("evidenceSufficiency") != "insufficient":
+            errors.append(f"{owner} contradicted evidence cannot be sufficient")
+        if old_evidence == "not-established" and assertion.get("evidenceSufficiency") not in {"insufficient", "not-applicable"}:
+            errors.append(f"{owner} not-established evidence cannot be sufficient")
+        if assertion.get("epistemicType") in {"inference", "hypothesis"} and assertion.get("evidenceDirectness") == "direct":
+            errors.append(f"{owner} inference/hypothesis cannot be direct source wording")
+        if assertion.get("epistemicType") in {"hypothesis", "unresolved"} and assertion.get("publishable"):
+            errors.append(f"{owner} hypothesis/unresolved claim cannot be published as established source content")
         if assertion.get("publishable") and assertion.get("evidenceStatus") in {"not-established", "contradicted", "secondary-only"}:
-            errors.append(f"source assertion {assertion.get('id')} is publishable despite non-confirming evidence")
+            errors.append(f"{owner} is publishable despite non-confirming evidence")
 
     def require_assertion(assertion_id: str | None, claim_type: str, owner: str) -> dict | None:
         assertion = assertions_by_id.get(assertion_id)
@@ -247,13 +693,22 @@ def validate_ontology(
     for term in terms:
         if term.get("cluster") not in {cluster.get("id") for cluster in clusters}:
             errors.append(f"term {term.get('id')} has unknown cluster")
+        if term.get("kind") == "unknown":
+            errors.append(f"term {term.get('id')} has invalid kind 'unknown'")
         if term.get("kind") not in kinds:
             errors.append(f"term {term.get('id')} has invalid kind")
-        if term.get("entityLevel") not in levels:
-            errors.append(f"term {term.get('id')} has invalid entityLevel")
+        classification_status = term.get("classificationStatus")
+        if classification_status not in CLASSIFICATION_STATUSES:
+            errors.append(f"term {term.get('id')} has invalid classificationStatus")
+        if classification_status == "classified" and term.get("entityLevel") not in levels:
+            errors.append(f"classified term {term.get('id')} needs class/instance entityLevel")
+        if classification_status == "unresolved" and "entityLevel" in term:
+            errors.append(f"unresolved term {term.get('id')} must omit entityLevel")
+        if term.get("kind") == "unclassified" and classification_status == "classified":
+            errors.append(f"unclassified term {term.get('id')} cannot have a classified entityLevel")
         if term.get("kind") == "unclassified" and not (term.get("kindRationale") or term.get("kindReason")):
             errors.append(f"unclassified term {term.get('id')} lacks rationale")
-        if not term.get("entityLevelReason"):
+        if classification_status == "classified" and not term.get("entityLevelReason"):
             errors.append(f"term {term.get('id')} lacks entityLevelReason")
         topics = term.get("rpdTopics")
         if not isinstance(topics, list) or len(topics) != len(set(topics)) or any(type(topic) is not int or topic not in range(1, 8) for topic in topics):
@@ -264,6 +719,11 @@ def validate_ontology(
                 aid = definition.get("sourceAssertionId") or definition.get("assertionId")
                 assertion = require_assertion(aid, "definition", f"term {term.get('id')} {definition_field}")
                 if assertion:
+                    if assertion.get("target") != {"type": "term", "id": term.get("id")}:
+                        errors.append(f"term {term.get('id')} definition assertion {aid} has a different target")
+                    source = sources_by_id.get(assertion.get("sourceId"), {})
+                    if definition.get("source") != source.get("uri"):
+                        errors.append(f"term {term.get('id')} definition {aid} source differs from its assertion source URI")
                     if definition_field == "definitions" and aid not in term_assertions:
                         errors.append(f"term {term.get('id')} omits definition assertion {aid} from sourceAssertionIds")
                     if definition_field == "definitions":
@@ -279,10 +739,16 @@ def validate_ontology(
             errors.append(f"published term {term.get('id')} lacks source assertions or RPD topic mapping")
         if not term_assertions <= assertion_ids:
             errors.append(f"term {term.get('id')} has dangling sourceAssertionIds")
+        for assertion_id in term_assertions:
+            assertion = assertions_by_id.get(assertion_id)
+            if assertion and assertion.get("target") != {"type": "term", "id": term.get("id")}:
+                errors.append(f"term {term.get('id')} source assertion {assertion_id} has a different target")
 
     for collection, claim_type in ((actions, "action"), (functions, "function")):
         for item in collection:
             assertion = require_assertion(item.get("sourceAssertionId"), claim_type, f"{claim_type} {item.get('id')}")
+            if assertion and assertion.get("target") != {"type": claim_type, "id": item.get("id")}:
+                errors.append(f"{claim_type} {item.get('id')} assertion target does not resolve")
             if assertion and (assertion.get("evidenceStatus") != "direct" or not assertion.get("locator")):
                 errors.append(f"published {claim_type} {item.get('id')} lacks direct evidence/locator")
             if not item.get("source"):
@@ -304,14 +770,32 @@ def validate_ontology(
             errors.append(f"{owner} has invalid relationType")
         if link.get("direction") != "source_to_target":
             errors.append(f"{owner} has invalid direction")
+        decision = link.get("candidateDecision")
+        if decision not in RELATION_DECISIONS or not link.get("decisionReason"):
+            errors.append(f"{owner} lacks a valid candidate decision and reason")
+        if type(link.get("publishable")) is not bool:
+            errors.append(f"{owner} must state publishable independently as a boolean")
         assertion = require_assertion(link.get("sourceAssertionId"), "relation", owner)
         if assertion:
+            expected_target = {"type": "relation", "id": assertion.get("id"), "from": link.get("from"), "to": link.get("to")}
+            if assertion.get("target") != expected_target:
+                errors.append(f"{owner} assertion target does not resolve to both relation endpoints")
             if assertion.get("evidenceStatus") != link.get("evidenceStatus"):
                 errors.append(f"{owner} evidenceStatus differs from its assertion")
             if not assertion.get("locator") or assertion.get("sourceId") not in source_ids:
                 errors.append(f"{owner} lacks source/locator provenance")
             if assertion.get("evidenceStatus") == "not-established" and link.get("publishable"):
                 errors.append(f"{owner} publishes a non-established hypothesis")
+            if link.get("publishable") and assertion.get("publishable") is not True:
+                errors.append(f"{owner} cannot publish an assertion without assertion-level publication permission")
+            if link.get("publishable") and assertion.get("epistemicType") in {"hypothesis", "unresolved"}:
+                errors.append(f"{owner} cannot publish a hypothesis/unresolved assertion")
+            if decision == "accepted-source-stated" and (assertion.get("epistemicType") != "source-wording" or assertion.get("evidenceStatus") != "direct"):
+                errors.append(f"{owner} accepted-source-stated decision needs direct source wording")
+            if decision == "accepted-conditional" and (link.get("relationType") != "conditional" or link.get("evidenceStatus") != "indirect"):
+                errors.append(f"{owner} accepted-conditional decision must preserve conditional/indirect labels")
+            if decision == "not-published" and link.get("publishable") is not False:
+                errors.append(f"{owner} not-published decision cannot grant presentation permission")
 
     for index, link in enumerate(element_links, start=1):
         owner = f"element link {index}"
@@ -329,6 +813,10 @@ def validate_ontology(
         assertion = require_assertion(link.get("sourceAssertionId"), "relation", owner)
         if assertion and (assertion.get("evidenceStatus") != link.get("evidenceStatus") or assertion.get("evidenceStatus") != "direct"):
             errors.append(f"{owner} is not supported by matching direct evidence")
+        if assertion and assertion.get("target") != {"type": "relation", "id": assertion.get("id"), "from": source, "to": target}:
+            errors.append(f"{owner} assertion target does not resolve to its typed endpoints")
+        if link.get("candidateDecision") != "accepted-source-stated" or not link.get("decisionReason"):
+            errors.append(f"{owner} lacks a supported candidate decision and reason")
     if not element_links:
         errors.append("typed term-to-action/function elementLinks must not be empty")
 
@@ -343,6 +831,10 @@ def validate_ontology(
         if not method.get("name") or method.get("verificationStatus") not in ALLOWED_METHOD_STATUSES:
             errors.append(f"methodPractice {mid} has missing name or invalid verification status")
         assertion = require_assertion(method.get("sourceAssertionId"), "method_practice", f"methodPractice {mid}")
+        if assertion and assertion.get("target") != {"type": "methodPractice", "id": mid}:
+            errors.append(f"methodPractice {mid} assertion target does not resolve")
+        if method.get("candidateType") not in METHOD_CANDIDATE_TYPES:
+            errors.append(f"methodPractice {mid} has invalid candidateType")
         if assertion and (not method.get("locator") or method.get("locator") != assertion.get("locator")):
             errors.append(f"methodPractice {mid} locator differs from its source assertion")
         audit_record = method.get("auditRecord", "")
@@ -357,31 +849,51 @@ def validate_ontology(
     # freezing report totals here. Per-file source reconciliation below separately
     # requires every audited candidate to be registered or explicitly excluded.
 
-    # The unknown state is absence of evidence; known values require direct source evidence.
+    # Coverage statuses describe distinct questions and stay bound to the reviewed corpus snapshot.
     coverage_by_topic = {row.get("rpdTopicId"): row for row in coverage}
     if len(coverage_by_topic) != len(coverage) or set(coverage_by_topic) != set(range(1, 8)):
         errors.append("coverage must contain exactly one row for each RPD topic 1–7")
     for row in coverage:
         topic_id = row.get("rpdTopicId")
-        for axis, allowed_statuses in COVERAGE_STATUSES.items():
+        scope = row.get("reviewScope")
+        crosswalk_row = next((entry for entry in meta.get("rpdCrosswalk", []) if entry.get("number") == topic_id), {})
+        expected_section = f"index.html#{crosswalk_row.get('indexSection')}" if crosswalk_row else None
+        if (
+            not isinstance(scope, dict)
+            or scope.get("manifest") != corpus_review.get("manifest")
+            or scope.get("corpusVersion") != corpus_review.get("version")
+            or not isinstance(corpus_review.get("assessmentDate"), dict)
+            or (
+                corpus_review.get("assessmentDate", {}).get("status") == "documented"
+                and scope.get("assessmentDate") != corpus_review.get("assessmentDate", {}).get("date")
+            )
+            or (
+                corpus_review.get("assessmentDate", {}).get("status") == "not-recorded"
+                and scope.get("assessmentDate") is not None
+            )
+            or scope.get("indexSection") != expected_section
+            or not isinstance(scope.get("sourcePaths"), list)
+            or "index.html" not in scope.get("sourcePaths", [])
+        ):
+            errors.append(f"coverage topic {topic_id} is not bound to the reviewed corpus/version/scope")
+        for axis in COVERAGE_STATUSES:
             value = row.get(axis)
-            if not isinstance(value, dict) or value.get("status") not in allowed_statuses:
-                errors.append(f"coverage topic {topic_id} {axis} has invalid status")
-                continue
-            status = value["status"]
-            evidence_ids = value.get("evidenceIds") or []
-            assertion_id = value.get("sourceAssertionId")
-            if status == "unknown":
-                if evidence_ids or assertion_id:
-                    errors.append(f"unknown coverage topic {topic_id} {axis} must not carry evidence")
-            else:
-                refs = list(evidence_ids) + ([assertion_id] if assertion_id else [])
-                if not refs:
-                    errors.append(f"known coverage topic {topic_id} {axis} requires direct evidence")
-                for ref in refs:
-                    assertion = assertions_by_id.get(ref)
-                    if not assertion or assertion.get("claimType") != "coverage" or assertion.get("evidenceStatus") != "direct":
-                        errors.append(f"coverage topic {topic_id} {axis} references non-direct/missing coverage assertion {ref!r}")
+            if value is not None:
+                errors.extend(validate_coverage_state(axis, value, scope, assertions_by_id, sources_by_id, topic_id))
+
+    if not isinstance(meta.get("eventSemantics"), dict) or not all(meta["eventSemantics"].get(key) for key in ("record-act", "physical-occurrence")):
+        errors.append("meta.eventSemantics must distinguish record-act and physical-occurrence evidence")
+    event_ids = _ids(event_claims, "event-claim", errors)
+    if len(event_ids) != len(event_claims):
+        errors.append("event claim IDs must be unique")
+    for event in event_claims:
+        errors.extend(validate_event_claim(event, assertions_by_id))
+    for assertion in assertions:
+        event_target = assertion.get("target")
+        if assertion.get("claimType") == "event" and (
+            not isinstance(event_target, dict) or event_target.get("id") not in event_ids
+        ):
+            errors.append(f"source assertion {assertion.get('id')} targets a missing event claim")
 
     # Seven RPD topics, valid current index anchors, and 3/4 inversion.
     crosswalk = meta.get("rpdCrosswalk", [])
@@ -433,6 +945,41 @@ def validate_ontology(
     else:
         manifest = manifest_data
     corpus_rows = manifest.get("corpus", []) if isinstance(manifest, dict) else []
+    manifest_paths = {_path_key(row.get("path", "")) for row in corpus_rows if isinstance(row, dict) and row.get("path")}
+    for row in coverage:
+        topic_id = row.get("rpdTopicId")
+        scope = row.get("reviewScope")
+        paths = scope.get("sourcePaths") if isinstance(scope, dict) else None
+        if not isinstance(paths, list):
+            continue
+        seen_paths: set[str] = set()
+        for path in paths:
+            if not isinstance(path, str) or not path or "\\" in path:
+                errors.append(f"coverage topic {topic_id} reviewScope.sourcePaths contains a malformed path")
+                continue
+            normalized = _path_key(path)
+            if not normalized or normalized != path or PurePosixPath(path).is_absolute() or ".." in PurePosixPath(path).parts:
+                errors.append(f"coverage topic {topic_id} reviewScope.sourcePaths contains a malformed path {path!r}")
+            if normalized in seen_paths:
+                errors.append(f"coverage topic {topic_id} reviewScope.sourcePaths contains duplicate path {path!r}")
+            seen_paths.add(normalized)
+            if normalized != "index.html" and normalized not in manifest_paths:
+                errors.append(f"coverage topic {topic_id} reviewScope.sourcePaths contains non-manifest path {path!r}")
+        crosswalk_row = next((entry for entry in meta.get("rpdCrosswalk", []) if entry.get("number") == topic_id), {})
+        topic_section = crosswalk_row.get("indexSection")
+        topic_manifest_paths = {
+            _path_key(item.get("path", ""))
+            for item in corpus_rows
+            if isinstance(item, dict)
+            and item.get("path")
+            and topic_section in {part.strip() for part in str(item.get("topic", "")).split(",")}
+        }
+        material_paths = seen_paths - {"index.html"}
+        if not material_paths <= topic_manifest_paths:
+            errors.append(f"coverage topic {topic_id} reviewScope.sourcePaths contains a path outside its mapped index topic")
+        availability = row.get("materialAvailability", {})
+        if availability.get("status") in {"available", "partial"} and not material_paths:
+            errors.append(f"coverage topic {topic_id} available material scope requires topic-specific source paths")
     reviewed_html_count = sum(
         row.get("reviewState") == "reviewed" and row.get("format") in {"html", "htm"}
         for row in corpus_rows

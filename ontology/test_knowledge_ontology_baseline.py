@@ -171,9 +171,36 @@ class OntologyBaselineTests(unittest.TestCase):
         self.assertIn("if(link.publishable!==true)continue;", html)
         self.assertNotIn("link.publishable===false", html)
         self.assertNotIn("record.link.publishable===false", html)
-        self.assertIn("Здесь показаны связи, подтверждённые учебными материалами.", html)
+        self.assertIn("Для каждой связи показаны решение о публикации, тип отношения, статус и достаточность свидетельств.", html)
+        self.assertIn("Условные редакционные выводы остаются условными и не считаются установленными фактами.", html)
+        self.assertIn("Выводы и гипотезы", html)
+        self.assertIn("assertion-${assertion.id}", html)
+        self.assertIn("(row.epistemicType==='inference'||row.epistemicType==='hypothesis')&&row.publishable===true", html)
+        self.assertIn("evidenceStatusLabel(assertion.evidenceStatus)", html)
+        self.assertIn("assertion.sourceBasis?.locator", html)
+        self.assertIn("link.status||'не указан'", html)
+        self.assertIn("link.evidenceStatus", html)
         self.assertIn("const hasScheme=/^[a-z][a-z\\d+.-]*:/i.test(path);", html)
         self.assertIn("const localDocument=!hasScheme&&", html)
+
+    def test_epistemic_consumer_exercises_migrated_inference_and_hypothesis_ids(self):
+        assertions = {row["id"]: row for row in self.data["sourceAssertions"]}
+        inference = assertions["assert-relation-001"]
+        hypothesis = assertions["assert-relation-007"]
+        self.assertEqual("inference", inference["epistemicType"])
+        self.assertEqual("hypothesis", hypothesis["epistemicType"])
+        self.assertEqual("indirect", inference["evidenceStatus"])
+        self.assertFalse(hypothesis["publishable"])
+        self.assertTrue(inference["sourceBasis"]["locator"])
+        self.assertTrue(hypothesis["sourceBasis"]["locator"])
+
+        html = (ROOT / "ontology" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("id=\"epistemic-list\"", html)
+        self.assertIn("(row.epistemicType==='inference'||row.epistemicType==='hypothesis')&&row.publishable===true", html)
+        self.assertIn("card.dataset.assertionId=assertion.id", html)
+        self.assertIn("evidenceStatusLabel(assertion.evidenceStatus)", html)
+        self.assertIn("appendProvenance(card,assertion.id,sourceById,assertionById", html)
+        self.assertIn("assertion.sourceBasis?.locator", html)
 
     def test_stable_entity_ids_and_definition_text(self):
         expected = {
@@ -292,24 +319,24 @@ class OntologyBaselineTests(unittest.TestCase):
                 )
 
     def test_entity_level_legacy_vocabulary_matches_canonical_vocabulary(self):
-        self.assertEqual(self.data["meta"]["entityLevelVocabulary"], self.data["meta"]["entityLevels"])
+        self.assertEqual(["class", "instance"], self.data["meta"]["entityLevelVocabulary"])
+        self.assertNotIn("entityLevels", self.data["meta"])
+        self.assertEqual(["classified", "unresolved"], self.data["meta"]["classificationStatusVocabulary"])
 
-    def test_unknown_entity_levels_are_not_repeated_in_term_cards(self):
+    def test_unresolved_entity_levels_are_omitted_from_term_cards(self):
         html = (ROOT / "ontology" / "index.html").read_text(encoding="utf-8")
-        unknown_terms = [term for term in self.data["terms"] if term["entityLevel"] == "unknown"]
-        self.assertGreater(len(unknown_terms), 200)
+        unresolved_terms = [term for term in self.data["terms"] if term["classificationStatus"] == "unresolved"]
+        self.assertGreater(len(unresolved_terms), 200)
+        self.assertTrue(all("entityLevel" not in term for term in unresolved_terms))
         start = html.index("const heading=element('h4','',term.label);")
         end = html.index("if(term.rpdTopics?.length)", start)
         card_heading = html[start:end]
-        self.assertIn(
-            "if(term.entityLevel!=='unknown')heading.append(element('span','kind-label',`Уровень: ${entityLevelLabel(term.entityLevel)}`))",
-            card_heading,
-        )
+        self.assertIn("if(term.entityLevel)heading.append(element('span','kind-label'", card_heading)
         self.assertNotIn("entityLevelReason", card_heading)
         self.assertIn("kind!=='unclassified'", card_heading)
         self.assertNotIn("unknown-level-explanation", html)
         self.assertIn("entity-level-filter", html)
-        self.assertIn("if(level==='unknown')continue", html)
+        self.assertNotIn("if(level==='unknown')continue", html)
         self.assertIn("if(kind==='unclassified')continue", html)
 
     def test_human_ontology_view_omits_machine_only_statuses_and_keeps_sources(self):
@@ -361,12 +388,16 @@ class OntologyBaselineTests(unittest.TestCase):
         self.assertNotIn("выдача не подтверждена", html)
 
     def test_terms_have_conservative_kind_entity_level_and_source_grounded_topics(self):
-        allowed_levels = {"class", "instance", "not-applicable", "unknown"}
+        allowed_levels = {"class", "instance"}
         allowed_kinds = vocabulary_values(self.data, "kindVocabulary")
         self.assertIn("instance", allowed_levels)
         for term in self.data["terms"]:
             with self.subTest(term=term["id"]):
-                self.assertIn(term["entityLevel"], allowed_levels)
+                if term["classificationStatus"] == "classified":
+                    self.assertIn(term["entityLevel"], allowed_levels)
+                else:
+                    self.assertEqual("unresolved", term["classificationStatus"])
+                    self.assertNotIn("entityLevel", term)
                 self.assertIn(term["kind"], allowed_kinds)
                 if term["kind"] == "unclassified":
                     self.assertTrue(term.get("kindRationale"))
@@ -480,16 +511,16 @@ class OntologyBaselineTests(unittest.TestCase):
         self.assertIn("external reference links", scor)
         self.assertIn("does not teach or define scor", scor)
 
-    def test_coverage_axes_are_independent_and_unknown_has_no_evidence(self):
+    def test_coverage_axes_are_independent_and_not_assessed_is_distinct(self):
         data = self.data
         coverage = data["coverage"]
         self.assertEqual(7, len(coverage))
         self.assertEqual(set(range(1, 8)), {row["rpdTopicId"] for row in coverage})
         assertions = {row["id"]: row for row in data["sourceAssertions"]}
         status_vocabularies = {
-            "materialAvailability": {"available", "partial", "unavailable", "unknown"},
-            "deliveryStatus": {"confirmed", "not_confirmed", "unknown"},
-            "assessmentStatus": {"record_present", "record_absent", "unknown"},
+            "materialAvailability": {"available", "partial", "unavailable", "unknown", "not-assessed", "not-applicable"},
+            "deliveryStatus": {"confirmed", "not_confirmed", "unknown", "not-assessed", "not-applicable"},
+            "assessmentStatus": {"record_present", "record_absent", "unknown", "not-assessed", "not-applicable"},
         }
         for row in coverage:
             for axis, allowed in status_vocabularies.items():
@@ -499,11 +530,13 @@ class OntologyBaselineTests(unittest.TestCase):
                     self.assertIn(status, allowed)
                     evidence_ids = value.get("evidenceIds", [])
                     assertion_id_value = value.get("sourceAssertionId")
-                    if status == "unknown":
+                    if status in {"not-assessed", "not-applicable"}:
                         self.assertFalse(assertion_id_value)
                         self.assertFalse(evidence_ids)
+                        self.assertTrue(value.get("reason"))
                     else:
-                        self.assertTrue(assertion_id_value or evidence_ids)
+                        if status != "unknown":
+                            self.assertTrue(assertion_id_value or evidence_ids)
                         if assertion_id_value:
                             assertion = assertions[assertion_id_value]
                             self.assertEqual("coverage", assertion["claimType"])
@@ -736,7 +769,7 @@ class OntologyBaselineTests(unittest.TestCase):
         attached = (audits / "attachments.md").read_text(encoding="utf-8")
         self.assertIn("60 named candidates", first)
         self.assertIn("218 eligible relation source-statements", first)
-        self.assertIn("**Total** | **13** | **119**", second)
+        self.assertIn("**Total** | **13** | **118**", second)
         self.assertIn("216", attached)
         self.assertIn("148", attached)
         self.assertIn("30", attached)
@@ -870,8 +903,8 @@ class OntologyBaselineTests(unittest.TestCase):
         self.assertIn("студент продолжает подготовленный документ в учебной базе", warehouse_branch)
         self.assertIn("вносит результат пересчёта и завершает документ", warehouse_branch)
         source = (ROOT / "topic4_warehouse_practicum.html").read_text(encoding="utf-8")
-        self.assertIn("Документ уже находится в статусе «Внесение результатов»", source)
-        self.assertIn("Статус «Выполнено» завершает документ пересчёта", source)
+        self.assertIn("В изолированной базе установите статус «Выполнено» и сохраните документ", source)
+        self.assertIn("Статус «Выполнено» завершает пересчёт", source)
 
     def test_crm_crosswalk_records_direct_lecture_definition_without_claiming_workflow(self):
         crosswalk = json.loads((ROOT / "ontology" / "erp_product_crosswalk.json").read_text(encoding="utf-8"))

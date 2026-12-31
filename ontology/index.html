@@ -80,6 +80,10 @@
     .relation-list li,.action-list li,.function-list li{max-width:none;margin:0;padding:14px 16px;background:#fff;border-left:3px solid #a7beb1}
     .relation-line{font-size:16px;font-weight:650}
     .relation-meta,.action-meta,.function-meta{display:block;color:var(--muted);font-size:14px;margin-top:5px}
+    .epistemic-list{list-style:none;padding:0;display:grid;gap:10px}
+    .epistemic-entry{padding:14px 16px;background:#fff;border-left:3px solid #9473a0}
+    .epistemic-entry h3{margin:0 0 7px;font-size:17px}
+    .epistemic-entry p{margin:6px 0}
     .action-list h3,.function-list h3{font-size:17px;margin:0 0 6px}
     .action-status{display:inline-block;margin-top:6px;padding:2px 7px;border-radius:3px;background:var(--wash);font:600 12px/1.6 system-ui,sans-serif;color:#38594d}
     .action-status.caution{background:#fbf0da;color:#795410}
@@ -100,6 +104,7 @@
     <p class="lead">Онтология обобщает определения и понятия из лекций, семинаров и практикумов, связывает их с действиями и источниками и помогает ориентироваться в программе курса. Это справочный слой над существующими темами, а не отдельная тема дисциплины.</p>
   </header>
   <noscript><p class="gap-note">Интерактивный словарь требует JavaScript. Навигация по темам и ссылки на учебные источники остаются доступны в статической карте страницы.</p></noscript>
+  <p id="ontology-data-status" class="gap-note" role="alert" hidden></p>
 
   <section aria-labelledby="rpd-alignment-heading">
     <h2 id="rpd-alignment-heading">Семь тем рабочей программы</h2>
@@ -253,8 +258,14 @@
 
   <section aria-labelledby="relations-heading">
     <h2 id="relations-heading">Связи между объектами</h2>
-    <p>Здесь показаны связи, подтверждённые учебными материалами. Условные переходы отмечены отдельно.</p>
+    <p>Для каждой связи показаны решение о публикации, тип отношения, статус и достаточность свидетельств. Условные редакционные выводы остаются условными и не считаются установленными фактами.</p>
     <ul id="relation-list" class="relation-list"></ul>
+  </section>
+
+  <section aria-labelledby="epistemic-heading">
+    <h2 id="epistemic-heading">Выводы и гипотезы</h2>
+    <p>Эти записи сохраняют редакционные выводы отдельно от формулировок источников. Статус и основание показаны явно; разрешение на показ не означает, что утверждение стало установленным фактом.</p>
+    <ul id="epistemic-list" class="epistemic-list"></ul>
   </section>
 
   <section aria-labelledby="actions-heading">
@@ -310,6 +321,7 @@
 const clusterMap=document.getElementById('cluster-map');
 const topicMap=document.getElementById('rpd-topic-map');
 const relationList=document.getElementById('relation-list');
+const epistemicList=document.getElementById('epistemic-list');
 const actionList=document.getElementById('action-list');
 const functionList=document.getElementById('function-list');
 const methodRegister=document.getElementById('method-register');
@@ -341,6 +353,10 @@ function addSource(parent,path,label){
 function addTag(parent,text,cls=''){parent.append(element('span',`evidence-tag ${cls}`.trim(),text));}
 function sourceFor(assertion,sourceById){return assertion?sourceById.get(assertion.sourceId):null;}
 function relationLabel(value){return ({conditional:'условная связь',references:'ссылается на','normative-basis':'нормативное основание для',comparison:'сравнивается с','related-to':'связано с',hypothesis:'гипотеза','used-in':'используется в действии','computed-by':'вычисляется функцией'})[value]||value||'тип связи не указан';}
+function epistemicTypeLabel(value){return ({'source-wording':'Формулировка источника',inference:'Редакционный вывод',hypothesis:'Редакторская гипотеза',unresolved:'Неустановленное утверждение'})[value]||'Эпистемический тип не указан';}
+function evidenceStatusLabel(value){return ({direct:'прямое свидетельство',indirect:'косвенное свидетельство','not-established':'не установлено',contradicted:'противоречивое свидетельство','secondary-only':'только вторичный источник'})[value]||value||'статус свидетельства не указан';}
+function evidenceSufficiencyLabel(value){return ({sufficient:'достаточно только для формулировки источника',insufficient:'недостаточно','not-assessed':'не оценивалось','not-applicable':'не применимо'})[value]||value||'достаточность не указана';}
+function candidateDecisionLabel(value){return ({'accepted-source-stated':'принято: формулировка источника','accepted-conditional':'принято условно','not-published':'не опубликовано'})[value]||value||'не указано';}
 function kindLabel(value){return ({'collective-agent':'коллективный субъект','derived-quantity':'производная величина',document:'документ','state-property':'свойство состояния','business-process':'бизнес-процесс','business-function':'бизнес-функция',resource:'ресурс','data-concept':'понятие данных',system:'система',method:'метод',event:'событие',record:'запись','physical-location':'физическое место',quantity:'величина',status:'статус','normative-description':'нормативное описание','work-record':'запись о работе'})[value]||'';}
 function entityLevelLabel(value){return ({class:'класс',instance:'экземпляр','not-applicable':'неприменимо'})[value]||'';}
 function candidateTypeLabel(value){return ({practice:'практика',model:'модель',metric:'метрика',standard:'стандарт',method:'метод','product-workflow':'сценарий продукта'})[value]||value||'кандидат';}
@@ -370,6 +386,7 @@ function appendDefinition(parent,definition,index,term,sourceById,assertionById)
  return block;
 }
 function render(data){
+ if(data?.meta?.schemaVersion!=='3.0')throw new Error('Unsupported ontology schema version');
  const assertions=data.sourceAssertions||[];
  const assertionById=new Map(assertions.map(row=>[row.id,row]));
  const sources=data.sources||[];
@@ -413,8 +430,8 @@ function render(data){
  }
  const kindValues=data.meta.kindVocabulary||[];
  for(const kind of kindValues){if(kind==='unclassified')continue;const option=element('option','',kindLabel(kind));option.value=kind;kindFilter.append(option);}
- const levels=data.meta.entityLevelVocabulary||['class','instance','not-applicable','unknown'];
- for(const level of levels){if(level==='unknown')continue;const option=element('option','',entityLevelLabel(level));option.value=level;entityLevelFilter.append(option);}
+ const levels=data.meta.entityLevelVocabulary||['class','instance'];
+ for(const level of levels){const option=element('option','',entityLevelLabel(level));option.value=level;entityLevelFilter.append(option);}
 
  const relationListByTerm=new Map(data.terms.map(term=>[term.id,[]]));
  const validRelations=[];
@@ -430,11 +447,37 @@ function render(data){
   const {link,from,to}=record;const li=element('li');
   const statement=element('div','relation-line',`${from.label} — ${link.label||relationLabel(link.relationType)} → ${to.label}`);li.append(statement);
   const meta=element('p','relation-meta');addTag(meta,relationLabel(link.relationType));
+  addTag(meta,`Статус: ${link.status||'не указан'}`);
+  addTag(meta,`Свидетельство: ${evidenceStatusLabel(link.evidenceStatus)}`);
+  addTag(meta,`Решение кандидата: ${candidateDecisionLabel(link.candidateDecision)}`);
+  const assertion=assertionById.get(link.sourceAssertionId);
+  if(link.candidateDecision==='accepted-conditional'){
+   addTag(meta,'Условный редакционный вывод · косвенная связь · не установленный факт','caution');
+   if(assertion?.evidenceSufficiency)addTag(meta,`Достаточность: ${evidenceSufficiencyLabel(assertion.evidenceSufficiency)}`);
+  }
   if(link.direction)appendText(meta,` Направление: ${link.direction==='source_to_target'?'от источника к цели':link.direction}.`);
   li.append(meta);appendProvenance(li,link.sourceAssertionId,sourceById,assertionById,link.source,link.sourceLabel);return li;
  }
  for(const relation of validRelations)relationList.append(relationNode(relation));
  if(!validRelations.length)relationList.append(element('li','gap-note','В структурированном наборе нет типизированных связей между понятиями.'));
+
+ const termLabel=id=>termsById.get(id)?.label||id||'цель не указана';
+ for(const assertion of assertions.filter(row=>(row.epistemicType==='inference'||row.epistemicType==='hypothesis')&&row.publishable===true)){
+  const card=element('li','epistemic-entry');card.id=`assertion-${assertion.id}`;card.dataset.assertionId=assertion.id;
+  card.append(element('h3','',epistemicTypeLabel(assertion.epistemicType)));
+  card.append(element('p','',assertion.claimText));
+  const target=assertion.target||{};
+  if(target.type==='relation')card.append(element('p','',`Цель: связь «${termLabel(target.from)}» → «${termLabel(target.to)}».`));
+  else if(target.id)card.append(element('p','',`Цель: ${target.id}.`));
+  const evidence=element('p','relation-meta');
+  addTag(evidence,evidenceStatusLabel(assertion.evidenceStatus));
+  addTag(evidence,`Прямота: ${assertion.evidenceDirectness}`);
+  addTag(evidence,`Достаточность: ${evidenceSufficiencyLabel(assertion.evidenceSufficiency)}`);
+  addTag(evidence,assertion.publishable?'Разрешено показать':'Не опубликовано как подтверждённая связь');
+  card.append(evidence);
+  appendProvenance(card,assertion.id,sourceById,assertionById,undefined,undefined,assertion.sourceBasis?.locator);
+  epistemicList.append(card);
+ }
 
  const elementLinksByTerm=new Map(data.terms.map(term=>[term.id,[]]));
  for(const edge of data.elementLinks||[]){
@@ -447,6 +490,7 @@ function render(data){
   for(const record of rows){
    const p=element('p','');const other=record.direction==='out'?record.to:record.from;
    appendText(p,record.direction==='out'?`${relationLabel(record.link.relationType)} → `:`Связано с (${relationLabel(record.link.relationType)}): `);
+   if(record.link.candidateDecision==='accepted-conditional')appendText(p,'Условный вывод, не установленный факт · ');
    const a=element('a','',other.label);a.href=`#term-${other.id}`;p.append(a);
    box.append(p);appendProvenance(box,record.link.sourceAssertionId,sourceById,assertionById,record.link.source,record.link.sourceLabel);
   }
@@ -454,11 +498,14 @@ function render(data){
  }
  function appendElementLinks(card,term){
   const edges=elementLinksByTerm.get(term.id)||[];if(!edges.length)return;
-  const box=element('section','term-links');box.append(element('h5','',`Подтверждённые связи с действиями и функциями (${edges.length})`));
+  const box=element('section','term-links');box.append(element('h5','',`Связи с действиями и функциями (${edges.length})`));
   for(const edge of edges){
    const target=edge.to||{};const item=target.type==='action'?actionsById.get(target.id):target.type==='function'?functionsById.get(target.id):null;
    if(!item)continue;
-   box.append(element('p','',`${target.type==='action'?'Действие':'Функция'}: ${item.label} · ${relationLabel(edge.relationType)}`));
+   const decision=candidateDecisionLabel(edge.candidateDecision);
+   const assertion=assertionById.get(edge.sourceAssertionId);
+   const qualification=edge.candidateDecision==='accepted-conditional'?' · условный редакционный вывод; не установленный факт':'';
+   box.append(element('p','',`${target.type==='action'?'Действие':'Функция'}: ${item.label} · ${relationLabel(edge.relationType)} · ${decision} · ${evidenceStatusLabel(edge.evidenceStatus)}${assertion?.evidenceSufficiency?` · ${evidenceSufficiencyLabel(assertion.evidenceSufficiency)}`:''}${qualification}`));
    appendProvenance(box,edge.sourceAssertionId,sourceById,assertionById);
   }
   card.append(box);
@@ -474,7 +521,7 @@ function render(data){
    const searchable=[term.label,term.kind,term.entityLevel,...defs.flatMap(def=>[def.text,def.context,def.sourceLabel])].join(' ').toLocaleLowerCase('ru');card.dataset.search=searchable;
    const heading=element('h4','',term.label);
    if(term.kind!=='unclassified')heading.append(element('span','kind-label',`Вид: ${kindLabel(term.kind)}`));
-   if(term.entityLevel!=='unknown')heading.append(element('span','kind-label',`Уровень: ${entityLevelLabel(term.entityLevel)}`));card.append(heading);
+   if(term.entityLevel)heading.append(element('span','kind-label',`Уровень: ${entityLevelLabel(term.entityLevel)}`));card.append(heading);
    if(term.rpdTopics?.length){
     const p=element('p','provenance');p.append('Темы РПД: ');
     for(const [i,topicNumber] of term.rpdTopics.entries()){
@@ -572,8 +619,15 @@ function filterDefinitions(){
  termCount.textContent=`Найдено понятий: ${visible}`;if(noTerms)noTerms.hidden=visible!==0;
 }
 clusterFilter.addEventListener('change',filterDefinitions);topicFilter.addEventListener('change',filterDefinitions);kindFilter.addEventListener('change',filterDefinitions);entityLevelFilter.addEventListener('change',filterDefinitions);termSearch.addEventListener('input',filterDefinitions);
-if(window.KNOWLEDGE_ONTOLOGY_DATA){render(window.KNOWLEDGE_ONTOLOGY_DATA);}
-else{document.getElementById('corpus-count').textContent='Не удалось загрузить данные карты. Проверьте файл ontology/knowledge_ontology_data.js.';}
+const ontologyData=window.KNOWLEDGE_ONTOLOGY_DATA;
+if(ontologyData?.meta?.schemaVersion==='3.0')render(ontologyData);
+else{
+ const status=document.getElementById('ontology-data-status');
+ status.hidden=false;
+ status.textContent=ontologyData?.meta?.schemaVersion
+  ?`Данные онтологии не отображены: версия схемы «${ontologyData.meta.schemaVersion}» не поддерживается. Требуется schemaVersion "3.0".`
+  :'Данные онтологии не отображены: schemaVersion отсутствует. Требуется schemaVersion "3.0".';
+}
 </script>
 </body>
 </html>
