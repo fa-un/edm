@@ -437,9 +437,9 @@
       "auditCounts": {
         "namedCandidates": 1,
         "relationStatements": 37,
-        "eligibleRelationStatements": 19,
+        "eligibleRelationStatements": 18,
         "productObservations": 18,
-        "excludedRelationStatements": 0
+        "excludedRelationStatements": 1
       },
       "auditRecord": "ontology/source_audit/html-11-20.md",
       "candidateExclusions": []
@@ -466,9 +466,11 @@
         "Ответы к вопросам практикума №2.html",
         "Контрольные вопросы и расписание.html",
         "toir_source_crosswalk.html",
-        "Аттестация.html"
+        "Аттестация.html",
+        "metodicheskie_osnovy_planirovaniya_v2.html",
+        "udp_exam_tickets_draft.html"
       ],
-      "reason": "These links are navigation, ancillary/reference, or compatibility pages, not canonical student-facing HTML material sources in the declared ontology corpus; not silently counted as source coverage."
+      "reason": "Navigation, ancillary or compatibility pages; the planning-foundations guide is auxiliary cross-course methodology and the exam-ticket page is an explicitly marked draft, not canonical ERP domain sources. They are excluded from ontology source coverage rather than silently counted."
     },
     {
       "category": "separate-discipline transcripts and materials",

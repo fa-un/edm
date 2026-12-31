@@ -50,10 +50,52 @@
 python3 ontology/build_knowledge_ontology_bundle.py
 ```
 
-## Схема данных G004
+## Контракт данных G004: schema 3.0
 
-`knowledge_ontology.json` сохраняет прежние 239 term IDs и все 340 baseline-пар `text`/`context` в объединении `terms[].definitions` и `terms[].legacyDefinitions`; последние варианты не входят в опубликованные definitions. Источник-документ (`sources`) отделён от проверяемого утверждения (`sourceAssertions`): assertions ссылаются на термин и source record, содержат тип, текст/контекст, locator, статус и `publishable`. Непроверенный locator не подтверждает опубликованное утверждение. Неоднозначные старые варианты остаются для аудита, но отключены от публикации до подтверждения.
+`knowledge_ontology.json` объявляет `meta.schemaVersion: "3.0"` и `meta.previousSchemaVersion: "2.0"`. Переход с 2.0 несовместим: потребителям нужно читать новую форму и семантику полей. Страница карты и smoke-проверка принимают только точную версию `3.0`; при отсутствующей или иной версии потребитель не отображает данные.
 
-У термина `kind` (что это за сущность) отделён от `entityLevel` (`class`, `instance`, `unknown`); `unclassified` не означает «объект». Пять мигрированных kind из G003: `brigada` → `collective-agent`, `dostupnoe-kolichestvo` → `derived-quantity`, `zakaz-na-remont` и `etap-proizvodstva` → `document`, `status-dokumenta` → `state-property` (уточнено различие kind в G004). Причины/границы сохранения указаны в JSON; это не новая независимая проверка типов.
+`terms[].kind` — вид понятия; `entityLevel` — только `class` или `instance`, отдельно от `classificationStatus: classified | unresolved`. `unknown` не допускается как значение `kind` или `entityLevel`; `unclassified` означает, что вид понятия не назначен. `candidateType` различает practice, model, metric, standard, method и product-workflow; object/field/row/document не подменяют эти категории.
 
-`rpdTopics` назначаются только по явно распознаваемому источнику, а не по кластеру. `coverage` хранит три независимые оси: наличие материалов, проведение занятия и наличие записи об оценивании; `unknown` не имеет evidence refs и не означает «нет». `methodPractices` содержит сверенные кандидатные упоминания (HTML 1–20 и применимые пункты вложений) с четырёхзначным статусом проверки первичного источника; `candidateType` позволяет отличить метод/практику от стандарта, модели, метрики или продуктового workflow. Число строк не означает, что все записи — методы или что описанное выполнялось. `elementLinks` задаёт только явно подтверждённые связи термин→действие/функция; отсутствующие связи не выводятся из одного совпадения кластера/страницы. `links` получают тип отношения; неподтверждённая редакторская гипотеза остаётся явно непубликуемой. Сборщик проверяет ID, namespaces и счётчики, наличие и разрешимость локаторов, допустимость статусов, направления relation/element links и evidence-инвариант для `unknown`. Содержательная полнота типизации и отношений остаётся ограниченной проверенным корпусом; `unknown` и пустые реестры там, где источник не даёт безопасного основания, не заменяются догадкой.
+### Утверждения и происхождение
+
+Каждый `sourceAssertions[]` объект хранит отдельные `sourceQuality` и `evidenceDirectness`. Первое описывает качество источниковой базы по `meta.sourceQualityVocabulary` (`primary-only`, `secondary-only`, `mixed`, `not-assessed`, `not-applicable`); второе — прямоту свидетельства по `meta.evidenceDirectnessVocabulary`. Они не заменяют друг друга. Если аудит качества источника не записан, `sourceQuality` имеет значение `not-assessed`.
+
+Для текущих 480 assertions `sourceQuality: not-assessed` означает, что это поле источникового качества не оценивалось; это не утверждение о качестве первоисточника. `evidenceStatus`, `evidenceDirectness` и `evidenceSufficiency` остаются отдельными измерениями. В частности, `assert-relation-001` имеет indirect evidence и `evidenceSufficiency: not-assessed`.
+
+`sourceBasis.sourceId`, `sourceBasis.uri` и `sourceBasis.locator` должны соответствовать источнику и locator самого утверждения. Locator не может указывать за пределы URI источника. Для определений `terms[].definitions[].source` должен совпадать с URI источника assertion, на который ссылается `sourceAssertionId` (или совместимое поле `assertionId`).
+
+Явные fragment locators для локального HTML должны ссылаться на существующий `id`/anchor. Для PDF, PPTX и внешних источников автоматическая проверка содержимого fragment не заявляется. Статус свидетельства `contradicted` допустим как характеристика свидетельства при `evidenceSufficiency: "insufficient"`; он не задаёт `claimPolarity: "negative"`. Достаточность contradicted-свидетельства нельзя повышать до sufficient.
+
+Дата scope-проверки записывается в `meta.sourceCorpusReview.assessmentDate`: при `status: "documented"` обязательны ISO `date` и текстовый `provenance`, а каждая строка `coverage[].reviewScope.assessmentDate` обязана совпасть с датой. При `status: "not-recorded"` указываются причина и отсутствие даты; `coverage[].reviewScope` не содержит `assessmentDate`. Это связывает строки с тем же датированным либо недатированным состоянием, не подставляя дату. Текущая документированная дата `2026-12-31` относится к G004 contract/scope revalidation manifest hash и записанных `indexSection`/`sourcePaths`; она не означает повторную проверку содержимого каждого источника и не является датой готовности ITS.
+
+### Связи и события
+
+В `links[]` решение кандидата `candidateDecision` и разрешение показа `publishable` — независимые поля. Решение требует `decisionReason`; разрешение должно быть boolean. `accepted-conditional` сохраняет условный тип связи и косвенный статус свидетельства. Такая связь — условный вывод, а не установленный факт, даже если отдельно разрешено показать её с этой квалификацией. `assert-relation-001` в UI явно показывает `accepted-conditional`, косвенное свидетельство, неоценённую достаточность и inferred-conditional status. `not-published` не может иметь `publishable: true`.
+
+Связь может иметь `publishable: true`, только если её assertion также разрешён к публикации; link не повышает запрет assertion. Hypothesis и unresolved assertions нельзя публиковать через `links[]`, даже если флаг связи изменён отдельно. Раздел «Выводы и гипотезы» показывает только inference/hypothesis assertions с `publishable: true`, снабжая их эпистемическим типом, свидетельством и provenance. Поэтому разрешённый к показу inference виден с квалификацией; hypothesis `assert-relation-007` остаётся в исходном наборе для аудита, но скрыт из потребительского представления при `publishable: false`. Отдельное разрешение видимости не вводится.
+
+Для `Бригада` сохранены исходное определение и прямой статус source wording, но `kind: "unclassified"`, `classificationStatus: "unresolved"`; вывод о реальной группе исполнителей из описания записи не делается. Для `Доступное количество` сохранено retired definition со статусом `publishable: false`; его классификация также unresolved, поскольку другой поддержанной дефиниции в проверенном корпусе нет.
+
+Элемент `eventClaims[]` может ссылаться только на существующее утверждение-событие с `claimType: "event"`, `epistemicType: "source-wording"`, прямым `evidenceStatus` и `evidenceDirectness`, а также непустым locator. Его `target` должен совпадать с ID события, `eventType` и требуемым аспектом (`record-act`, `physical-occurrence`, `event-date` или `actor`). Значения `eventDate` и `actor` требуют собственных refs соответствующего аспекта. В текущем корпусе `eventClaims` может оставаться пустым: неподтверждённое событие не создаётся по умолчанию.
+
+### Покрытие
+
+Каждая запись `coverage[]` связывает тему РПД с `reviewScope`: `manifest` и `corpusVersion` фиксируют файл манифеста и его SHA-256, `indexSection` — якорь темы из `meta.rpdCrosswalk`, а `sourcePaths` — пути манифеста, относящиеся к этой теме, вместе с `index.html`. Assertion refs в `evidenceIds` и `sourceAssertionId` каждой оси должны разрешаться в прямые утверждения о соответствующем `coverage` target для этой темы и оси; их источники и locators проверяются относительно указанной области. Покрытие описывает только этот снимок корпуса и не доказывает глобальное отсутствие материалов, проведение занятия или освоение.
+
+### Совместимость и проверка
+
+В 3.0 явно разделены классификация уровня сущности, качество источника и прямота свидетельства, provenance даты аудита, target-аспекты событий, границы покрытия, а также решение по связи и разрешение её показа. Потребитель 2.0 не должен трактовать эти данные как 3.0 или угадывать отсутствующую семантику; требуется миграция и проверка `schemaVersion` до чтения содержимого. Значение `entityLevel: "unknown"` не поддерживается.
+
+### Проверка и пределы
+
+`validate_knowledge_ontology.py` проверяет версию, vocabularies, typed targets, provenance, separation of evidence/presentation, relation decisions, event evidence rules, coverage scope/state rules и точное соответствие disposition-регистра relation candidates аудиторским строкам и связанным assertions. D/C/I/H остаются характеристиками source statement и не определяют решение кандидата. `build_knowledge_ontology_bundle.py` проверяет обязательную форму и генерирует `knowledge_ontology_data.js`. Эти проверки подтверждают структурный контракт и воспроизводимость, но не истинность источниковых утверждений. Источники и locators для существующих фактических записей не переписывались; отсутствие дополнительных evidence оставлено unresolved.
+
+Focused checks:
+
+```sh
+python3 ontology/validate_knowledge_ontology.py
+python3 -m unittest ontology.test_validate_knowledge_ontology
+node ontology/smoke_knowledge_ontology_consumer.js
+```
+
+Consumer smoke executes the inline page renderer with the generated bundle and a dependency-free DOM stub. It verifies the migrated inference and hypothesis cards, their evidence labels and provenance locators, the conditional relation labels, visible rejection of missing/unsupported schema versions, and the term-search input event.

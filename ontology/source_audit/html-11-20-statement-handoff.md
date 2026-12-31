@@ -2,6 +2,8 @@
 
 Read-only audit handoff for the second ten student-facing HTML files in `ontology/source_corpus_manifest.json`, reviewed through EOF. The locators below use the exact heading/anchor plus source paragraph lead-in or labeled table row; paraphrases are not quotations. Named-method status is independent of the course assertion code.
 
+> Historical handoff, superseded for the current corpus by `html-11-20.md`. Its 119-row count includes 20-R03 from source revision `5995cbca54cee800d30de6629e7183d514ee8689` (2026-12-03). That section is absent from the current source, so the current audit records 20-R03 as unresolved and excluded; use the current audit's 118 eligible relation count for present-scope work.
+
 ## Unit, evidence, source, audience, and modality rules
 
 - One relation row = one explicit source statement at one locator: one paragraph, one labeled table row, or one diagram arrow. Split distinct independently assertable predicates; do not infer pairwise relations from enumerations or synthetic values.
